@@ -105,6 +105,7 @@ fn build_ui(app: &Application) {
     let mode = Rc::new(Cell::new(InputMode::Normal));
     let mode_for_keys = Rc::clone(&mode);
     let bindings = Rc::new(RefCell::new(config.keys));
+    let mode_label = Label::new(Some("NORMAL"));
     let address = Entry::builder()
         .placeholder_text("Адрес, поисковый запрос или :команда")
         .hexpand(true)
@@ -115,8 +116,8 @@ fn build_ui(app: &Application) {
     notebook.set_vexpand(true);
 
     make_webview(&notebook, &address, &homepage);
-
     let toolbar = GtkBox::new(Orientation::Horizontal, 6);
+    toolbar.append(&mode_label);
     toolbar.append(&address);
 
     let layout = GtkBox::new(Orientation::Vertical, 6);
@@ -200,16 +201,15 @@ fn build_ui(app: &Application) {
 
     let bindings_for_keys = Rc::clone(&bindings);
     let homepage_for_keys = homepage.clone();
+    let mode_label_for_keys = mode_label.clone();
 
     keys.connect_key_pressed(move |_, key, _, state| {
         if mode_for_keys.get() == InputMode::Insert && key == gdk::Key::Escape {
             mode_for_keys.set(InputMode::Normal);
+            mode_label_for_keys.set_text("NORMAL");
 
             if let Some(webview) = active_webview(&notebook_for_keys) {
-                gtk::prelude::GtkWindowExt::set_focus(
-                    &window_for_keys,
-                    Some(&webview),
-                );
+                webview.grab_focus();
             }
 
             return gtk::glib::Propagation::Stop;
@@ -229,12 +229,10 @@ fn build_ui(app: &Application) {
             match action {
                 Action::EnterInsertMode => {
                     mode_for_keys.set(InputMode::Insert);
+                    mode_label_for_keys.set_text("INSERT");
 
                     if let Some(webview) = active_webview(&notebook_for_keys) {
-                        gtk::prelude::GtkWindowExt::set_focus(
-                            &window_for_keys,
-                            Some(&webview),
-                        );
+                        webview.grab_focus();
                     }
                 }
                 Action::Home => {
@@ -244,6 +242,7 @@ fn build_ui(app: &Application) {
                 }
                 Action::FocusAddress => {
                     mode_for_keys.set(InputMode::Insert);
+                    mode_label_for_keys.set_text("INSERT");
 
                     gtk::prelude::GtkWindowExt::set_focus(
                         &window_for_keys,
@@ -253,6 +252,7 @@ fn build_ui(app: &Application) {
                 }
                 Action::FocusWebview => {
                     mode_for_keys.set(InputMode::Normal);
+                    mode_label_for_keys.set_text("NORMAL");
 
                     if let Some(webview) = active_webview(&notebook_for_keys) {
                         gtk::prelude::GtkWindowExt::set_focus(
@@ -326,11 +326,19 @@ fn build_ui(app: &Application) {
             return gtk::glib::Propagation::Stop;
         }
 
-        gtk::glib::Propagation::Proceed
+        match mode_for_keys.get() {
+            InputMode::Normal => gtk::glib::Propagation::Stop,
+            InputMode::Insert => gtk::glib::Propagation::Proceed,
+        }
+        // gtk::glib::Propagation::Proceed
     });
 
     window.add_controller(keys);
     window.present();
+
+    if let Some(webview) = active_webview(&notebook) {
+        webview.grab_focus();
+    }
 }
 
 fn main() {
