@@ -44,19 +44,50 @@ fn default_homepage() -> String {
     "https://duckduckgo.com".to_string()
 }
 
-pub fn load_config() -> Config {
+pub fn load_config() -> Result<Config, String> {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(|home| PathBuf::from(home).join(".config"))
         })
-        .expect("Не удалось определить каталог конфигурации");
+        .ok_or_else(|| "Не удалось определить каталог конфигурации".to_string())?;
 
     let path = config_dir.join("w_browser/config.toml");
+
     let text = fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("Не удалось прочитать {}: {error}", path.display()));
+        .map_err(|error| format!("Не удалось прочитать {}: {error}", path.display()))?;
 
     toml::from_str(&text)
-        .unwrap_or_else(|error| panic!("Ошибка в {}: {error}", path.display()))
+        .map_err(|error| format!("Ошибка в {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn homepage_has_default_when_browser_section_is_missing() {
+        let config: Config = toml::from_str(
+            r#"
+            [keys]
+            "Ctrl+l" = "focus_address"
+            "#,
+        )
+        .expect("конфиг должен разобратьcя");
+
+        assert_eq!(config.browser.homepage, default_homepage());
+    }
+
+    #[test]
+    fn rejects_unknown_action() {
+        let result = toml::from_str::<Config>(
+            r#"
+            [keys]
+            "Ctrl+l" = "focus_adress"
+            "#,
+        );
+
+        assert!(result.is_err());
+    }
 }

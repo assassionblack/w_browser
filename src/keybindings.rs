@@ -44,3 +44,40 @@ pub fn action_for(
 ) -> Option<Action> {
     bindings.get(&combo(key, state)).copied()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::gdk::ModifierType;
+
+    #[test]
+    fn formats_control_letter() {
+        assert_eq!(
+            combo(gdk::Key::l, ModifierType::CONTROL_MASK),
+            "Ctrl+l"
+        );
+    }
+
+    #[test]
+    fn normalizes_shift_tab() {
+        assert_eq!(
+            combo(
+                gdk::Key::ISO_Left_Tab,
+                ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK,
+            ),
+            "Ctrl+Shift+Tab"
+        );
+    }
+
+    #[test]
+    fn resolves_action_from_bindings() {
+        let bindings = BTreeMap::from([
+            ("Ctrl+l".to_string(), Action::FocusAddress),
+        ]);
+
+        assert!(matches!(
+            action_for(&bindings, gdk::Key::l, ModifierType::CONTROL_MASK),
+            Some(Action::FocusAddress)
+        ));
+    }
+}

@@ -95,7 +95,10 @@ fn open_input(webview: &WebView, input: &str) {
 }
 
 fn build_ui(app: &Application) {
-    let config = load_config();
+    let config = load_config().unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    });
     let homepage = config.browser.homepage.clone();
     let bindings = Rc::new(RefCell::new(config.keys));
     let address = Entry::builder()
@@ -274,11 +277,15 @@ fn build_ui(app: &Application) {
                         webview.reload();
                     }
                 }
-                Action::ReloadConfig => {
-                    let updated = load_config();
-                    *bindings_for_keys.borrow_mut() = updated.keys;
-                    eprintln!("Конфигурация клавиш перечитана");
-                }
+                Action::ReloadConfig => match load_config() {
+                    Ok(updated) => {
+                        *bindings_for_keys.borrow_mut() = updated.keys;
+                        eprintln!("Конфигурация клавиш перечитана");
+                    }
+                    Err(error) => {
+                        eprintln!("Не удалось перечитать конфигурацию: {error}");
+                    }
+                },
             }
 
             return gtk::glib::Propagation::Stop;
