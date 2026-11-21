@@ -3,7 +3,44 @@ use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
 use webkit6::WebView;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    FocusAddress,
+    FocusWebview,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    Back,
+    Forward,
+    Reload,
+}
 
+#[derive(Debug, Deserialize)]
+struct Config {
+    keys: BTreeMap<String, Action>,
+}
+fn load_config() -> Config {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+        .expect("Не удалось определить каталог конфигурации");
+
+    let path = config_dir.join("w_browser/config.toml");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("Не удалось прочитать {}", path.display()));
+
+    toml::from_str(&text)
+        .unwrap_or_else(|error| panic!("Ошибка в {}: {error}", path.display()))
+}
 fn active_webview(notebook: &Notebook) -> Option<WebView> {
     let page = notebook.nth_page(notebook.current_page())?;
     page.downcast::<WebView>().ok()
@@ -63,7 +100,43 @@ fn open_input(webview: &WebView, input: &str) {
     webview.load_uri(&uri);
 }
 
+fn key_combo(key: gdk::Key, state: gdk::ModifierType) -> String {
+    let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+    let alt = state.contains(gdk::ModifierType::ALT_MASK);
+    let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+
+    let mut name = key
+        .name()
+        .map(|name| name.to_string())
+        .unwrap_or_default();
+
+    // GTK может передать Shift+Tab как ISO_Left_Tab.
+    if name == "ISO_Left_Tab" {
+        name = "Tab".to_string();
+    }
+
+    // Буквы и цифры в конфиге записываем в нижнем регистре.
+    if name.len() == 1 {
+        name.make_ascii_lowercase();
+    }
+
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("Ctrl");
+    }
+    if alt {
+        parts.push("Alt");
+    }
+    if shift {
+        parts.push("Shift");
+    }
+    parts.push(&name);
+
+    parts.join("+")
+}
+
 fn build_ui(app: &Application) {
+    let config = load_config();
     let address = Entry::builder()
         .placeholder_text("Адрес, поисковый запрос или :команда")
         .hexpand(true)
@@ -155,90 +228,82 @@ fn build_ui(app: &Application) {
     let address_for_keys = address.clone();
     let window_for_keys = window.clone();
 
+    let bindings = config.keys.clone();
+
     keys.connect_key_pressed(move |_, key, _, state| {
-        let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-        if ctrl && (key == gdk::Key::Tab || key == gdk::Key::ISO_Left_Tab) {
-            let count = notebook_for_keys.n_pages();
+        let combo = key_combo(key, state);
 
-            if count > 1 {
-                let current = notebook_for_keys.current_page().unwrap_or(0);
-                let previous = state.contains(gdk::ModifierType::SHIFT_MASK);
-
-                let next = if previous {
-                    if current == 0 {
-                        count - 1
-                    } else {
-                        current - 1
+        if let Some(action) = bindings.get(&combo) {
+            match action {
+                Action::FocusAddress => {
+                    gtk::prelude::GtkWindowExt::set_focus(
+                        &window_for_keys,
+                        Some(&address_for_keys),
+                    );
+                    address_for_keys.select_region(0, -1);
+                }
+                Action::FocusWebview => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        gtk::prelude::GtkWindowExt::set_focus(
+                            &window_for_keys,
+                            Some(&webview),
+                        );
                     }
-                } else {
-                    (current + 1) % count
-                };
+                }
+                Action::NewTab => {
+                    make_webview(
+                        &notebook_for_keys,
+                        &address_for_keys,
+                        "https://duckduckgo.com",
+                    );
+                    notebook_for_keys.set_current_page(
+                        notebook_for_keys.n_pages().checked_sub(1),
+                    );
+                }
+                 Action::CloseTab => {
+                    if notebook_for_keys.n_pages() > 1 {
+                        if let Some(page) = notebook_for_keys.current_page() {
+                            notebook_for_keys.remove_page(Some(page));
+                        }
+                    }
+                }
+                Action::NextTab | Action::PreviousTab => {
+                    let previous = matches!(action, Action::PreviousTab);
+                    let count = notebook_for_keys.n_pages();
 
-                notebook_for_keys.set_current_page(Some(next));
-            }
+                    if count > 1 {
+                        let current = notebook_for_keys.current_page().unwrap_or(0);
+                        let next = if previous {
+                            if current == 0 {
+                                count - 1
+                            } else {
+                                current - 1
+                            }
+                        } else {
+                            (current + 1) % count
+                        };
 
-            return gtk::glib::Propagation::Stop;
-        }
-         
-        if ctrl && key == gdk::Key::l {
-            gtk::prelude::GtkWindowExt::set_focus(
-                &window_for_keys,
-                Some(&address_for_keys),
-            );
-            address_for_keys.select_region(0, -1);
-            return gtk::glib::Propagation::Stop;
-        }
-
-        if ctrl && key == gdk::Key::t {
-            make_webview(
-                &notebook_for_keys,
-                &address_for_keys,
-                "https://duckduckgo.com",
-            );
-            notebook_for_keys.set_current_page(
-                notebook_for_keys.n_pages().checked_sub(1),
-            );
-            return gtk::glib::Propagation::Stop;
-        }
-
-        if ctrl && key == gdk::Key::w {
-            if let Some(page) = notebook_for_keys.current_page() {
-                if notebook_for_keys.n_pages() > 1 {
-                    notebook_for_keys.remove_page(Some(page));
+                        notebook_for_keys.set_current_page(Some(next));
+                    }
+                }
+                Action::Back => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        webview.go_back();
+                    }
+                }
+                Action::Forward => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        webview.go_forward();
+                    }
+                }
+                Action::Reload => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        webview.reload();
+                    }
                 }
             }
+
             return gtk::glib::Propagation::Stop;
-        }
-
-        if key == gdk::Key::Escape {
-            if let Some(webview) = active_webview(&notebook_for_keys) {
-                gtk::prelude::GtkWindowExt::set_focus(
-                    &window_for_keys,
-                    Some(&webview),
-                );
-            }
-            return gtk::glib::Propagation::Stop;
-        }
-
-        if let Some(webview) = active_webview(&notebook_for_keys) {
-            if state.contains(gdk::ModifierType::ALT_MASK)
-                && key == gdk::Key::Left
-            {
-                webview.go_back();
-                return gtk::glib::Propagation::Stop;
-            }
-
-            if state.contains(gdk::ModifierType::ALT_MASK)
-                && key == gdk::Key::Right
-            {
-                webview.go_forward();
-                return gtk::glib::Propagation::Stop;
-            }
-
-            if ctrl && key == gdk::Key::r {
-                webview.reload();
-                return gtk::glib::Propagation::Stop;
-            }
         }
 
         gtk::glib::Propagation::Proceed
