@@ -29,7 +29,15 @@ fn make_webview(notebook: &Notebook, address: &Entry, uri: &str) -> WebView {
         }
     });
 
-    notebook.append_page(&webview, Some(&Label::new(Some("Новая вкладка"))));
+    let tab_label = Label::new(Some("Новая вкладка"));
+    notebook.append_page(&webview, Some(&tab_label));
+
+    let tab_label_for_title = tab_label.clone();
+    webview.connect_notify_local(Some("title"), move |view, _| {
+        if let Some(title) = view.title() {
+            tab_label_for_title.set_text(title.as_str());
+        }
+    });
     webview.load_uri(uri);
 
     webview
@@ -142,13 +150,36 @@ fn build_ui(app: &Application) {
     });
 
     let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let notebook_for_keys = notebook.clone();
     let address_for_keys = address.clone();
     let window_for_keys = window.clone();
 
     keys.connect_key_pressed(move |_, key, _, state| {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+        if ctrl && (key == gdk::Key::Tab || key == gdk::Key::ISO_Left_Tab) {
+            let count = notebook_for_keys.n_pages();
 
+            if count > 1 {
+                let current = notebook_for_keys.current_page().unwrap_or(0);
+                let previous = state.contains(gdk::ModifierType::SHIFT_MASK);
+
+                let next = if previous {
+                    if current == 0 {
+                        count - 1
+                    } else {
+                        current - 1
+                    }
+                } else {
+                    (current + 1) % count
+                };
+
+                notebook_for_keys.set_current_page(Some(next));
+            }
+
+            return gtk::glib::Propagation::Stop;
+        }
+         
         if ctrl && key == gdk::Key::l {
             gtk::prelude::GtkWindowExt::set_focus(
                 &window_for_keys,
