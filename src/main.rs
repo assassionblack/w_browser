@@ -13,6 +13,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
+    Home,
     FocusAddress,
     FocusWebview,
     NewTab,
@@ -24,10 +25,29 @@ enum Action {
     Reload,
     ReloadConfig,
 }
-
 #[derive(Debug, Deserialize)]
 struct Config {
+    #[serde(default)]
+    browser: BrowserConfig,
     keys: BTreeMap<String, Action>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BrowserConfig {
+    #[serde(default = "default_homepage")]
+    homepage: String,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            homepage: default_homepage(),
+        }
+    }
+}
+
+fn default_homepage() -> String {
+    "https://duckduckgo.com".to_string()
 }
 fn load_config() -> Config {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
@@ -166,6 +186,8 @@ fn key_combo(key: gdk::Key, state: gdk::ModifierType) -> String {
 
 fn build_ui(app: &Application) {
     let config = load_config();
+    let homepage = config.browser.homepage.clone();
+    let bindings = Rc::new(RefCell::new(config.keys));
     let address = Entry::builder()
         .placeholder_text("Адрес, поисковый запрос или :команда")
         .hexpand(true)
@@ -175,7 +197,7 @@ fn build_ui(app: &Application) {
     notebook.set_hexpand(true);
     notebook.set_vexpand(true);
 
-    make_webview(&notebook, &address, "https://duckduckgo.com");
+    make_webview(&notebook, &address, &homepage);
 
     let toolbar = GtkBox::new(Orientation::Horizontal, 6);
     toolbar.append(&address);
@@ -209,6 +231,7 @@ fn build_ui(app: &Application) {
     let address_for_commands = address.clone();
     let app_for_commands = app.clone();
 
+    let homepage_for_commands = homepage.clone();
     address.connect_activate(move |entry| {
         let Some(webview) = active_webview(&notebook_for_address) else {
             return;
@@ -222,6 +245,7 @@ fn build_ui(app: &Application) {
             let argument = parts.next().unwrap_or("").trim();
 
             match command {
+                "home" => webview.load_uri(&homepage_for_commands),
                 "back" => webview.go_back(),
                 "forward" => webview.go_forward(),
                 "reload" => webview.reload(),
@@ -232,7 +256,7 @@ fn build_ui(app: &Application) {
                     make_webview(
                         &notebook_for_address,
                         &address_for_commands,
-                        "https://duckduckgo.com",
+                        &homepage_for_commands,
                     );
                     notebook_for_address.set_current_page(
                         notebook_for_address.n_pages().checked_sub(1),
@@ -257,8 +281,8 @@ fn build_ui(app: &Application) {
     let address_for_keys = address.clone();
     let window_for_keys = window.clone();
 
-    let bindings = Rc::new(RefCell::new(config.keys));
     let bindings_for_keys = Rc::clone(&bindings);
+    let homepage_for_keys = homepage.clone();
 
     keys.connect_key_pressed(move |_, key, _, state| {
         let combo = key_combo(key, state);
@@ -267,6 +291,11 @@ fn build_ui(app: &Application) {
 
         if let Some(action) = action {
             match action {
+                Action::Home => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        webview.load_uri(&homepage_for_keys);
+                    }
+                }
                 Action::FocusAddress => {
                     gtk::prelude::GtkWindowExt::set_focus(
                         &window_for_keys,
@@ -286,7 +315,7 @@ fn build_ui(app: &Application) {
                     make_webview(
                         &notebook_for_keys,
                         &address_for_keys,
-                        "https://duckduckgo.com",
+                        &homepage_for_keys
                     );
                     notebook_for_keys.set_current_page(
                         notebook_for_keys.n_pages().checked_sub(1),
