@@ -18,6 +18,8 @@ pub enum Action {
     Reload,
     ReloadConfig,
     Home,
+    Open,
+    OpenNewTab,
 }
 
 #[derive(Debug, Default, Deserialize)]

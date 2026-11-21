@@ -31,6 +31,29 @@ const COMMANDS: &[&str] = &[
     "tab",
 ];
 
+fn set_command_text(entry: &Entry, text: &str) {
+    entry.set_text(text);
+
+    let end = text.chars().count() as i32;
+    entry.select_region(end, end);
+    entry.set_position(end);
+}
+
+fn input_to_uri(input: &str) -> String {
+    let input = input.trim();
+
+    if input.contains("://") {
+        input.to_string()
+    } else if input.contains('.') && !input.contains(' ') {
+        format!("https://{input}")
+    } else {
+        format!(
+            "https://duckduckgo.com/?q={}",
+            input.replace(' ', "+")
+        )
+    }
+}
+
 fn action_for_command(command: &str) -> Option<Action> {
     match command {
         "back" => Some(Action::Back),
@@ -120,18 +143,7 @@ fn open_input(webview: &WebView, input: &str) {
         return;
     }
 
-    let uri = if input.contains("://") {
-        input.to_string()
-    } else if input.contains('.') && !input.contains(' ') {
-        format!("https://{input}")
-    } else {
-        format!(
-            "https://duckduckgo.com/?q={}",
-            input.replace(' ', "+")
-        )
-    };
-
-    webview.load_uri(&uri);
+    webview.load_uri(&input_to_uri(input));
 }
 
 fn build_ui(app: &Application) {
@@ -336,7 +348,25 @@ fn build_ui(app: &Application) {
                 "reload" => webview.reload(),
                 "stop" => webview.stop_loading(),
                 "quit" => app_for_commands.quit(),
-                "open" if !argument.is_empty() => open_input(&webview, argument),
+                "open" if !argument.is_empty() => {
+                    if let Some(address) = argument.strip_prefix("-t ") {
+                        let address = address.trim();
+
+                        if !address.is_empty() {
+                            let uri = input_to_uri(address);
+                            make_webview(
+                                &notebook_for_address,
+                                &session_for_address,
+                                &uri,
+                            );
+                            notebook_for_address.set_current_page(
+                                notebook_for_address.n_pages().checked_sub(1),
+                            );
+                        }
+                    } else {
+                        open_input(&webview, argument);
+                    }
+                }
                 "tab" => {
                     make_webview(
                         &notebook_for_address,
@@ -406,7 +436,7 @@ fn build_ui(app: &Application) {
             mode_for_keys.set(InputMode::Normal);
             command_open_for_keys.set(true);
             command_panel_for_keys.set_visible(true);
-            command_entry_for_keys.set_text("");
+            set_command_text(&command_entry_for_keys, "");
             command_entry_for_keys.grab_focus();
 
             return gtk::glib::Propagation::Stop;
@@ -449,7 +479,7 @@ fn build_ui(app: &Application) {
                     mode_for_keys.set(InputMode::Normal);
                     command_open_for_keys.set(true);
                     command_panel_for_keys.set_visible(true);
-                    command_entry_for_keys.set_text("");
+                    set_command_text(&command_entry_for_keys, ":");
                     command_entry_for_keys.grab_focus();
                 }
                 Action::FocusWebview => {
@@ -508,6 +538,30 @@ fn build_ui(app: &Application) {
                         eprintln!("Не удалось перечитать конфигурацию: {error}");
                     }
                 },
+                Action::Open => {
+                    mode_for_keys.set(InputMode::Normal);
+                    command_open_for_keys.set(true);
+                    command_panel_for_keys.set_visible(true);
+
+                    command_entry_for_keys.set_text("open ");
+                    command_entry_for_keys.grab_focus();
+
+                    let end = "open ".len() as i32;
+                    command_entry_for_keys.select_region(end, end);
+                    command_entry_for_keys.set_position(end);
+                }
+                Action::OpenNewTab => {
+                    mode_for_keys.set(InputMode::Normal);
+                    command_open_for_keys.set(true);
+                    command_panel_for_keys.set_visible(true);
+
+                    command_entry_for_keys.set_text("open -t ");
+                    command_entry_for_keys.grab_focus();
+
+                    let end = "open -t ".len() as i32;
+                    command_entry_for_keys.select_region(end, end);
+                    command_entry_for_keys.set_position(end);
+                }
             }
 
             return gtk::glib::Propagation::Stop;
