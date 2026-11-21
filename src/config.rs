@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub enum Action {
     FocusAddress,
     FocusWebview,
+    EnterInsertMode,
     NewTab,
     CloseTab,
     NextTab,
@@ -19,11 +20,20 @@ pub enum Action {
     Home,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct KeyBindings {
+    #[serde(default)]
+    pub normal: BTreeMap<String, Action>,
+    #[serde(default)]
+    pub insert: BTreeMap<String, Action>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub browser: BrowserConfig,
-    pub keys: BTreeMap<String, Action>,
+    #[serde(default)]
+    pub keys: KeyBindings,
 }
 
 #[derive(Debug, Deserialize)]

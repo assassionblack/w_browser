@@ -2,13 +2,15 @@ mod config;
 use config::{load_config, Action};
 
 mod keybindings;
+use keybindings::InputMode;
 
+use gtk::gdk;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
 use webkit6::WebView;
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::cell::{Cell, RefCell};
 
 fn active_webview(notebook: &Notebook) -> Option<WebView> {
     let page = notebook.nth_page(notebook.current_page())?;
@@ -100,6 +102,8 @@ fn build_ui(app: &Application) {
         std::process::exit(1);
     });
     let homepage = config.browser.homepage.clone();
+    let mode = Rc::new(Cell::new(InputMode::Normal));
+    let mode_for_keys = Rc::clone(&mode);
     let bindings = Rc::new(RefCell::new(config.keys));
     let address = Entry::builder()
         .placeholder_text("Адрес, поисковый запрос или :команда")
@@ -198,20 +202,49 @@ fn build_ui(app: &Application) {
     let homepage_for_keys = homepage.clone();
 
     keys.connect_key_pressed(move |_, key, _, state| {
-        let action = keybindings::action_for(
-            &bindings_for_keys.borrow(),
-            key,
-            state,
-        );
+        if mode_for_keys.get() == InputMode::Insert && key == gdk::Key::Escape {
+            mode_for_keys.set(InputMode::Normal);
+
+            if let Some(webview) = active_webview(&notebook_for_keys) {
+                gtk::prelude::GtkWindowExt::set_focus(
+                    &window_for_keys,
+                    Some(&webview),
+                );
+            }
+
+            return gtk::glib::Propagation::Stop;
+        }
+
+        let action = {
+            let bindings = bindings_for_keys.borrow();
+            let key_map = match mode_for_keys.get() {
+                InputMode::Normal => &bindings.normal,
+                InputMode::Insert => &bindings.insert,
+            };
+
+            keybindings::action_for(key_map, key, state)
+        };
 
         if let Some(action) = action {
             match action {
+                Action::EnterInsertMode => {
+                    mode_for_keys.set(InputMode::Insert);
+
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        gtk::prelude::GtkWindowExt::set_focus(
+                            &window_for_keys,
+                            Some(&webview),
+                        );
+                    }
+                }
                 Action::Home => {
                     if let Some(webview) = active_webview(&notebook_for_keys) {
                         webview.load_uri(&homepage_for_keys);
                     }
                 }
                 Action::FocusAddress => {
+                    mode_for_keys.set(InputMode::Insert);
+
                     gtk::prelude::GtkWindowExt::set_focus(
                         &window_for_keys,
                         Some(&address_for_keys),
@@ -219,6 +252,8 @@ fn build_ui(app: &Application) {
                     address_for_keys.select_region(0, -1);
                 }
                 Action::FocusWebview => {
+                    mode_for_keys.set(InputMode::Normal);
+
                     if let Some(webview) = active_webview(&notebook_for_keys) {
                         gtk::prelude::GtkWindowExt::set_focus(
                             &window_for_keys,
@@ -236,7 +271,7 @@ fn build_ui(app: &Application) {
                         notebook_for_keys.n_pages().checked_sub(1),
                     );
                 }
-                 Action::CloseTab => {
+                Action::CloseTab => {
                     if notebook_for_keys.n_pages() > 1 {
                         if let Some(page) = notebook_for_keys.current_page() {
                             notebook_for_keys.remove_page(Some(page));

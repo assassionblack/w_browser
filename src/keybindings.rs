@@ -4,6 +4,11 @@ use gtk::gdk;
 
 use crate::config::Action;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputMode {
+    Normal,
+    Insert
+}
 pub fn combo(key: gdk::Key, state: gdk::ModifierType) -> String {
     let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
     let alt = state.contains(gdk::ModifierType::ALT_MASK);
