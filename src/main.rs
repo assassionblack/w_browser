@@ -7,6 +7,9 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::cell::RefCell;
+use std::rc::Rc;
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
@@ -19,6 +22,7 @@ enum Action {
     Back,
     Forward,
     Reload,
+    ReloadConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -228,12 +232,15 @@ fn build_ui(app: &Application) {
     let address_for_keys = address.clone();
     let window_for_keys = window.clone();
 
-    let bindings = config.keys.clone();
+    let bindings = Rc::new(RefCell::new(config.keys));
+    let bindings_for_keys = Rc::clone(&bindings);
 
     keys.connect_key_pressed(move |_, key, _, state| {
         let combo = key_combo(key, state);
 
-        if let Some(action) = bindings.get(&combo) {
+        let action = bindings_for_keys.borrow().get(&combo).copied();
+
+        if let Some(action) = action {
             match action {
                 Action::FocusAddress => {
                     gtk::prelude::GtkWindowExt::set_focus(
@@ -300,6 +307,11 @@ fn build_ui(app: &Application) {
                     if let Some(webview) = active_webview(&notebook_for_keys) {
                         webview.reload();
                     }
+                }
+                Action::ReloadConfig => {
+                    let updated = load_config();
+                    *bindings_for_keys.borrow_mut() = updated.keys;
+                    eprintln!("Конфигурация клавиш перечитана");
                 }
             }
 
