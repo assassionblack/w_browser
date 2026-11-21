@@ -1,0 +1,62 @@
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    FocusAddress,
+    FocusWebview,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    Back,
+    Forward,
+    Reload,
+    ReloadConfig,
+    Home,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub browser: BrowserConfig,
+    pub keys: BTreeMap<String, Action>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BrowserConfig {
+    #[serde(default = "default_homepage")]
+    pub homepage: String,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            homepage: default_homepage(),
+        }
+    }
+}
+
+fn default_homepage() -> String {
+    "https://duckduckgo.com".to_string()
+}
+
+pub fn load_config() -> Config {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+        .expect("Не удалось определить каталог конфигурации");
+
+    let path = config_dir.join("w_browser/config.toml");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("Не удалось прочитать {}: {error}", path.display()));
+
+    toml::from_str(&text)
+        .unwrap_or_else(|error| panic!("Ошибка в {}: {error}", path.display()))
+}

@@ -1,70 +1,15 @@
-use gtk::gdk;
+mod config;
+use config::{load_config, Action};
+
+mod keybindings;
+
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
 use webkit6::WebView;
-use serde::Deserialize;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    Home,
-    FocusAddress,
-    FocusWebview,
-    NewTab,
-    CloseTab,
-    NextTab,
-    PreviousTab,
-    Back,
-    Forward,
-    Reload,
-    ReloadConfig,
-}
-#[derive(Debug, Deserialize)]
-struct Config {
-    #[serde(default)]
-    browser: BrowserConfig,
-    keys: BTreeMap<String, Action>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BrowserConfig {
-    #[serde(default = "default_homepage")]
-    homepage: String,
-}
-
-impl Default for BrowserConfig {
-    fn default() -> Self {
-        Self {
-            homepage: default_homepage(),
-        }
-    }
-}
-
-fn default_homepage() -> String {
-    "https://duckduckgo.com".to_string()
-}
-fn load_config() -> Config {
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".config"))
-        })
-        .expect("Не удалось определить каталог конфигурации");
-
-    let path = config_dir.join("w_browser/config.toml");
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("Не удалось прочитать {}", path.display()));
-
-    toml::from_str(&text)
-        .unwrap_or_else(|error| panic!("Ошибка в {}: {error}", path.display()))
-}
 fn active_webview(notebook: &Notebook) -> Option<WebView> {
     let page = notebook.nth_page(notebook.current_page())?;
     page.downcast::<WebView>().ok()
@@ -147,41 +92,6 @@ fn open_input(webview: &WebView, input: &str) {
     };
 
     webview.load_uri(&uri);
-}
-
-fn key_combo(key: gdk::Key, state: gdk::ModifierType) -> String {
-    let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-    let alt = state.contains(gdk::ModifierType::ALT_MASK);
-    let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
-
-    let mut name = key
-        .name()
-        .map(|name| name.to_string())
-        .unwrap_or_default();
-
-    // GTK может передать Shift+Tab как ISO_Left_Tab.
-    if name == "ISO_Left_Tab" {
-        name = "Tab".to_string();
-    }
-
-    // Буквы и цифры в конфиге записываем в нижнем регистре.
-    if name.len() == 1 {
-        name.make_ascii_lowercase();
-    }
-
-    let mut parts = Vec::new();
-    if ctrl {
-        parts.push("Ctrl");
-    }
-    if alt {
-        parts.push("Alt");
-    }
-    if shift {
-        parts.push("Shift");
-    }
-    parts.push(&name);
-
-    parts.join("+")
 }
 
 fn build_ui(app: &Application) {
@@ -285,9 +195,11 @@ fn build_ui(app: &Application) {
     let homepage_for_keys = homepage.clone();
 
     keys.connect_key_pressed(move |_, key, _, state| {
-        let combo = key_combo(key, state);
-
-        let action = bindings_for_keys.borrow().get(&combo).copied();
+        let action = keybindings::action_for(
+            &bindings_for_keys.borrow(),
+            key,
+            state,
+        );
 
         if let Some(action) = action {
             match action {
