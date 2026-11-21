@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
 use webkit6::WebView;
+use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession};
 use std::rc::Rc;
 use std::cell::{Cell, RefCell};
 
@@ -17,25 +18,62 @@ fn active_webview(notebook: &Notebook) -> Option<WebView> {
     page.downcast::<WebView>().ok()
 }
 
-fn make_webview(notebook: &Notebook, address: &Entry, uri: &str) -> WebView {
-    let webview = WebView::new();
+const COMMANDS: &[&str] = &[
+    "back",
+    "forward",
+    "help",
+    "home",
+    "open",
+    "proxy",
+    "quit",
+    "reload",
+    "stop",
+    "tab",
+];
+
+fn action_for_command(command: &str) -> Option<Action> {
+    match command {
+        "back" => Some(Action::Back),
+        "forward" => Some(Action::Forward),
+        "home" => Some(Action::Home),
+        "reload" => Some(Action::Reload),
+        "tab" => Some(Action::NewTab),
+        _ => None,
+    }
+}
+
+fn command_from_hint_row(row: &gtk::ListBoxRow) -> Option<String> {
+    let row_box = row.child()?.downcast::<GtkBox>().ok()?;
+    let command_label = row_box.first_child()?.downcast::<Label>().ok()?;
+    Some(command_label.text().to_string())
+}
+
+fn switch_tab(notebook: &Notebook, previous: bool) {
+    let count = notebook.n_pages();
+    if count < 2 {
+        return;
+    }
+
+    let current = notebook.current_page().unwrap_or(0);
+    let next = if previous {
+        if current == 0 { count - 1 } else { current - 1 }
+    } else {
+        (current + 1) % count
+    };
+
+    notebook.set_current_page(Some(next));
+}
+
+fn make_webview(
+    notebook: &Notebook,
+    session: &NetworkSession,
+    uri: &str,
+) -> WebView {
+    let webview = WebView::builder()
+        .network_session(session)
+        .build();
     webview.set_hexpand(true);
     webview.set_vexpand(true);
-
-    let address_for_uri = address.clone();
-    let notebook_for_uri = notebook.clone();
-    let webview_for_uri = webview.clone();
-
-    webview.connect_notify_local(Some("uri"), move |view, _| {
-        let is_active = active_webview(&notebook_for_uri)
-            .is_some_and(|active| active == webview_for_uri);
-
-        if is_active {
-            if let Some(uri) = view.uri() {
-                address_for_uri.set_text(uri.as_str());
-            }
-        }
-    });
 
     let tab_label = Label::new(Some("Новая вкладка"));
     let close_button = Button::with_label("×");
@@ -103,26 +141,132 @@ fn build_ui(app: &Application) {
     });
     let homepage = config.browser.homepage.clone();
     let mode = Rc::new(Cell::new(InputMode::Normal));
+    let command_open = Rc::new(Cell::new(false));
     let mode_for_keys = Rc::clone(&mode);
     let bindings = Rc::new(RefCell::new(config.keys));
-    let mode_label = Label::new(Some("NORMAL"));
-    let address = Entry::builder()
-        .placeholder_text("Адрес, поисковый запрос или :команда")
-        .hexpand(true)
-        .build();
 
     let notebook = Notebook::new();
     notebook.set_hexpand(true);
     notebook.set_vexpand(true);
 
-    make_webview(&notebook, &address, &homepage);
-    let toolbar = GtkBox::new(Orientation::Horizontal, 6);
-    toolbar.append(&mode_label);
-    toolbar.append(&address);
+    let session = NetworkSession::default()
+        .expect("Не удалось получить стандартную WebKit-сессию");
+
+    if let Some(proxy) = config.browser.proxy.as_deref() {
+        let settings = NetworkProxySettings::new(Some(proxy), &[]);
+        session.set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+    }
+
+    make_webview(&notebook, &session, &homepage);
+
+    let command_entry = Entry::builder()
+        .placeholder_text("Введите команду")
+        .hexpand(true)
+        .build();
+
+    let hints = gtk::ListBox::new();
+    hints.set_selection_mode(gtk::SelectionMode::Single);
+
+    let hints_scroll = gtk::ScrolledWindow::builder()
+        .child(&hints)
+        .max_content_height(360) // примерно половина окна 750 px
+        .propagate_natural_height(true)
+        .build();
+
+    let hints_for_changed = hints.clone();
+    let bindings_for_hints = Rc::clone(&bindings);
+
+    command_entry.connect_changed(move |entry| {
+        while let Some(child) = hints_for_changed.first_child() {
+            hints_for_changed.remove(&child);
+        }
+
+        let text = entry.text();
+        let command_part = text
+            .strip_prefix(':')
+            .unwrap_or(text.as_str())
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+
+        let bindings = bindings_for_hints.borrow();
+
+        for command in COMMANDS {
+            if !command.starts_with(&command_part) {
+                continue;
+            }
+
+            let key = action_for_command(command)
+                .map(|wanted_action| {
+                    bindings.normal
+                        .iter()
+                        .filter_map(|(key, action)| {
+                            (*action == wanted_action).then_some(key.as_str())
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let row = GtkBox::new(Orientation::Horizontal, 12);
+
+            let command_label = Label::new(Some(command));
+            command_label.set_halign(gtk::Align::Start);
+            command_label.set_hexpand(true);
+
+            let key_label = Label::new(Some(&key));
+            key_label.set_halign(gtk::Align::End);
+
+            row.append(&command_label);
+            row.append(&key_label);
+            hints_for_changed.append(&row);
+        }
+        if let Some(row) = hints_for_changed.row_at_index(0) {
+            hints_for_changed.select_row(Some(&row));
+        }
+    });
+
+    let hint_keys = gtk::EventControllerKey::new();
+    let hints_for_keys = hints.clone();
+
+    hint_keys.connect_key_pressed(move |_, key, _, _| {
+        let mut count = 0;
+        while hints_for_keys.row_at_index(count).is_some() {
+            count += 1;
+        }
+
+        if count == 0 {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let current = hints_for_keys
+            .selected_row()
+            .map(|row| row.index())
+            .unwrap_or(0);
+
+        let next = match key {
+            gdk::Key::Down | gdk::Key::Tab => (current + 1) % count,
+            gdk::Key::Up => (current - 1 + count) % count,
+            _ => return gtk::glib::Propagation::Proceed,
+        };
+
+        if let Some(row) = hints_for_keys.row_at_index(next) {
+            hints_for_keys.select_row(Some(&row));
+        }
+
+        gtk::glib::Propagation::Stop
+    });
+
+    command_entry.add_controller(hint_keys);
+
+    let command_panel = GtkBox::new(Orientation::Vertical, 4);
+    command_panel.append(&command_entry);
+    command_panel.append(&hints_scroll);
+    command_panel.set_visible(false);
 
     let layout = GtkBox::new(Orientation::Vertical, 6);
-    layout.append(&toolbar);
     layout.append(&notebook);
+    layout.append(&command_panel);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -132,32 +276,55 @@ fn build_ui(app: &Application) {
         .child(&layout)
         .build();
 
-    let notebook_for_switch = notebook.clone();
-    let address_for_switch = address.clone();
-
-    notebook.connect_switch_page(move |_, page, _| {
-        if let Ok(webview) = page.clone().downcast::<WebView>() {
-            if let Some(uri) = webview.uri() {
-                address_for_switch.set_text(uri.as_str());
-            }
-        }
-
-        let _ = &notebook_for_switch;
-    });
-
     let notebook_for_address = notebook.clone();
-    let address_for_commands = address.clone();
     let app_for_commands = app.clone();
 
     let homepage_for_commands = homepage.clone();
-    address.connect_activate(move |entry| {
+    let session_for_address = session.clone();
+    let command_open_for_activate = Rc::clone(&command_open);
+    let command_panel_for_activate = command_panel.clone();
+    command_entry.connect_activate(move |entry| {
         let Some(webview) = active_webview(&notebook_for_address) else {
             return;
         };
 
-        let input = entry.text().trim().to_string();
+        let hints_for_activate = hints.clone();
 
-        if let Some(command_line) = input.strip_prefix(':') {
+        let typed_input = entry.text().trim().to_string();
+        let selected_command = hints_for_activate
+            .selected_row()
+            .and_then(|row| command_from_hint_row(&row));
+
+        let input = if let Some(command) = selected_command {
+            let typed_command = typed_input
+                .strip_prefix(':')
+                .unwrap_or(&typed_input)
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+
+            if command.starts_with(typed_command) {
+                let argument = typed_input
+                    .strip_prefix(':')
+                    .unwrap_or(&typed_input)
+                    .split_once(char::is_whitespace)
+                    .map(|(_, argument)| argument.trim())
+                    .filter(|argument| !argument.is_empty());
+
+                match argument {
+                    Some(argument) => format!("{command} {argument}"),
+                    None => command,
+                }
+            } else {
+                typed_input
+            }
+        } else {
+            typed_input
+        };
+
+        let command_line = input.strip_prefix(':').unwrap_or(&input);
+
+        if !command_line.is_empty() {
             let mut parts = command_line.splitn(2, ' ');
             let command = parts.next().unwrap_or("");
             let argument = parts.next().unwrap_or("").trim();
@@ -173,12 +340,19 @@ fn build_ui(app: &Application) {
                 "tab" => {
                     make_webview(
                         &notebook_for_address,
-                        &address_for_commands,
+                        &session_for_address,
                         &homepage_for_commands,
                     );
                     notebook_for_address.set_current_page(
                         notebook_for_address.n_pages().checked_sub(1),
                     );
+                }
+                "proxy" if argument == "off" => {
+                    session_for_address.set_proxy_settings(NetworkProxyMode::NoProxy, None);
+                }
+                "proxy" if !argument.is_empty() => {
+                    let settings = NetworkProxySettings::new(Some(argument), &[]);
+                    session_for_address.set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
                 }
                 "help" => eprintln!(
                     "Команды: :open адрес или запрос, :back, :forward, \
@@ -187,26 +361,58 @@ fn build_ui(app: &Application) {
                 _ => eprintln!("Неизвестная команда: :{command}"),
             }
 
+            command_panel_for_activate.set_visible(false);
+            command_open_for_activate.set(false);
+
+            if let Some(webview) = active_webview(&notebook_for_address) {
+                webview.grab_focus();
+            }
+
             return;
         }
 
-        open_input(&webview, &input);
+        command_panel_for_activate.set_visible(false);
+        command_open_for_activate.set(false);
     });
 
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let notebook_for_keys = notebook.clone();
-    let address_for_keys = address.clone();
-    let window_for_keys = window.clone();
 
     let bindings_for_keys = Rc::clone(&bindings);
     let homepage_for_keys = homepage.clone();
-    let mode_label_for_keys = mode_label.clone();
+    let session_for_keys = session.clone();
+    let command_entry_for_keys = command_entry.clone();
+    let command_panel_for_keys = command_panel.clone();
+    let command_open_for_keys = Rc::clone(&command_open);
 
     keys.connect_key_pressed(move |_, key, _, state| {
+        if command_open_for_keys.get() {
+            if key == gdk::Key::Escape {
+                command_open_for_keys.set(false);
+                command_panel_for_keys.set_visible(false);
+
+                if let Some(webview) = active_webview(&notebook_for_keys) {
+                    webview.grab_focus();
+                }
+
+                return gtk::glib::Propagation::Stop;
+            }
+
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        if mode_for_keys.get() == InputMode::Normal && key == gdk::Key::colon {
+            mode_for_keys.set(InputMode::Normal);
+            command_open_for_keys.set(true);
+            command_panel_for_keys.set_visible(true);
+            command_entry_for_keys.set_text("");
+            command_entry_for_keys.grab_focus();
+
+            return gtk::glib::Propagation::Stop;
+        }
         if mode_for_keys.get() == InputMode::Insert && key == gdk::Key::Escape {
             mode_for_keys.set(InputMode::Normal);
-            mode_label_for_keys.set_text("NORMAL");
 
             if let Some(webview) = active_webview(&notebook_for_keys) {
                 webview.grab_focus();
@@ -229,7 +435,6 @@ fn build_ui(app: &Application) {
             match action {
                 Action::EnterInsertMode => {
                     mode_for_keys.set(InputMode::Insert);
-                    mode_label_for_keys.set_text("INSERT");
 
                     if let Some(webview) = active_webview(&notebook_for_keys) {
                         webview.grab_focus();
@@ -241,30 +446,25 @@ fn build_ui(app: &Application) {
                     }
                 }
                 Action::FocusAddress => {
-                    mode_for_keys.set(InputMode::Insert);
-                    mode_label_for_keys.set_text("INSERT");
-
-                    gtk::prelude::GtkWindowExt::set_focus(
-                        &window_for_keys,
-                        Some(&address_for_keys),
-                    );
-                    address_for_keys.select_region(0, -1);
+                    mode_for_keys.set(InputMode::Normal);
+                    command_open_for_keys.set(true);
+                    command_panel_for_keys.set_visible(true);
+                    command_entry_for_keys.set_text("");
+                    command_entry_for_keys.grab_focus();
                 }
                 Action::FocusWebview => {
                     mode_for_keys.set(InputMode::Normal);
-                    mode_label_for_keys.set_text("NORMAL");
+                    command_open_for_keys.set(false);
+                    command_panel_for_keys.set_visible(false);
 
                     if let Some(webview) = active_webview(&notebook_for_keys) {
-                        gtk::prelude::GtkWindowExt::set_focus(
-                            &window_for_keys,
-                            Some(&webview),
-                        );
+                        webview.grab_focus();
                     }
                 }
                 Action::NewTab => {
                     make_webview(
                         &notebook_for_keys,
-                        &address_for_keys,
+                        &session_for_keys,
                         &homepage_for_keys
                     );
                     notebook_for_keys.set_current_page(
@@ -278,24 +478,11 @@ fn build_ui(app: &Application) {
                         }
                     }
                 }
-                Action::NextTab | Action::PreviousTab => {
-                    let previous = matches!(action, Action::PreviousTab);
-                    let count = notebook_for_keys.n_pages();
-
-                    if count > 1 {
-                        let current = notebook_for_keys.current_page().unwrap_or(0);
-                        let next = if previous {
-                            if current == 0 {
-                                count - 1
-                            } else {
-                                current - 1
-                            }
-                        } else {
-                            (current + 1) % count
-                        };
-
-                        notebook_for_keys.set_current_page(Some(next));
-                    }
+                Action::NextTab => {
+                    switch_tab(&notebook_for_keys, false);
+                }
+                Action::PreviousTab => {
+                    switch_tab(&notebook_for_keys, true);
                 }
                 Action::Back => {
                     if let Some(webview) = active_webview(&notebook_for_keys) {
