@@ -1,6 +1,6 @@
 use gtk::gdk;
 use gtk::prelude::*;
-use gtk::{Application, ApplicationWindow, Box as GtkBox, Entry, Label, Notebook, Orientation};
+use gtk::{Application, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
 use webkit6::WebView;
 use serde::Deserialize;
@@ -71,12 +71,37 @@ fn make_webview(notebook: &Notebook, address: &Entry, uri: &str) -> WebView {
     });
 
     let tab_label = Label::new(Some("Новая вкладка"));
-    notebook.append_page(&webview, Some(&tab_label));
+    let close_button = Button::with_label("×");
+    close_button.set_has_frame(false);
+
+    let tab_header = GtkBox::new(Orientation::Horizontal, 6);
+    tab_header.append(&tab_label);
+    tab_header.append(&close_button);
+
+    notebook.append_page(&webview, Some(&tab_header));
+    notebook.set_tab_reorderable(&webview, true);
 
     let tab_label_for_title = tab_label.clone();
     webview.connect_notify_local(Some("title"), move |view, _| {
         if let Some(title) = view.title() {
             tab_label_for_title.set_text(title.as_str());
+        }
+    });
+
+    let notebook_weak = notebook.downgrade();
+    let webview_weak = webview.downgrade();
+
+    close_button.connect_clicked(move |_| {
+        let (Some(notebook), Some(webview)) =
+            (notebook_weak.upgrade(), webview_weak.upgrade())
+        else {
+            return;
+        };
+
+        if notebook.n_pages() > 1 {
+            if let Some(page) = notebook.page_num(&webview) {
+                notebook.remove_page(Some(page));
+            }
         }
     });
     webview.load_uri(uri);
