@@ -10,6 +10,9 @@ pub enum InputMode {
     Insert
 }
 pub fn combo(key: gdk::Key, state: gdk::ModifierType) -> String {
+    if key == gdk::Key::colon {
+        return ":".to_string();
+    }
     let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
     let alt = state.contains(gdk::ModifierType::ALT_MASK);
     let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
