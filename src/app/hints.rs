@@ -1,5 +1,5 @@
 use gtk::prelude::*;
-use gtk::{Box as GtkBox, Label, ListBox, Orientation};
+use gtk::{Box as GtkBox, Label};
 
 pub(super) const COMMANDS: &[&str] = &[
     ":back",
@@ -34,15 +34,6 @@ pub(super) fn command_from_hint_row(row: &gtk::ListBoxRow) -> Option<String> {
     let row_box = row.child()?.downcast::<GtkBox>().ok()?;
     let command_label = row_box.first_child()?.downcast::<Label>().ok()?;
     Some(command_label.text().to_string())
-}
-
-pub(super) fn append_hint(hints: &ListBox, text: &str) {
-    let row = GtkBox::new(Orientation::Horizontal, 12);
-    let label = Label::new(Some(text));
-    label.set_halign(gtk::Align::Start);
-    label.set_hexpand(true);
-    row.append(&label);
-    hints.append(&row);
 }
 
 pub(super) fn scroll_hint_into_view(

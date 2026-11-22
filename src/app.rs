@@ -5,7 +5,7 @@ mod keys;
 use crate::browser::{
     active_webview, make_webview
 };
-use crate::config::{load_config, Action};
+use crate::config::load_config;
 use crate::keybindings::InputMode;
 use crate::marks;
 
@@ -72,6 +72,15 @@ pub(crate) fn build_ui(app: &Application) {
             return;
         }
 
+        let current_text = entry.text().to_string();
+        if items_for_changed
+            .borrow()
+            .iter()
+            .any(|item| item == &current_text)
+        {
+            return;
+        }
+
         items_for_changed.borrow_mut().clear();
         index_for_changed.set(0);
 
@@ -79,84 +88,107 @@ pub(crate) fn build_ui(app: &Application) {
             hints_for_changed.remove(&child);
         }
 
-        let text = entry.text();
-        let command_part = text
-            .strip_prefix(':')
-            .unwrap_or(text.as_str())
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_lowercase();
+        let input = current_text;
+        let mut suggestions = Vec::<(String, String)>::new();
 
-        let bindings = bindings_for_hints.borrow();
-        for command in hints::COMMANDS {
-            if !command.starts_with(&command_part) {
-                continue;
+        if input.starts_with(':') {
+            if !input.chars().any(char::is_whitespace) {
+                // Пока набирается имя команды — показываем только команды.
+                let bindings = bindings_for_hints.borrow();
+
+                for command in hints::COMMANDS {
+                    if !command.starts_with(&input) {
+                        continue;
+                    }
+
+                    let key = commands::action_for_command(command)
+                        .map(|wanted_action| {
+                            bindings
+                                .normal
+                                .iter()
+                                .filter_map(|(key, action)| {
+                                    (*action == wanted_action).then_some(key.as_str())
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default();
+
+                    suggestions.push(((*command).to_string(), key));
+                }
+            } else if let Some((command, remainder)) =
+                input.split_once(char::is_whitespace)
+            {
+                if command == ":open" {
+                    let remainder = remainder.trim_start();
+                    let mut parts = remainder.splitn(2, char::is_whitespace);
+                    let first = parts.next().unwrap_or("");
+                    let new_tab = first == "-t";
+                    let target_prefix = if new_tab {
+                        parts.next().unwrap_or("").trim_start()
+                    } else {
+                        remainder
+                    };
+
+                    if let Ok(bookmarks) = marks::list_bookmarks() {
+                        for (uri, title) in bookmarks {
+                            let suggestion = if new_tab {
+                                format!(":open -t {uri}")
+                            } else {
+                                format!(":open {uri}")
+                            };
+
+                            if suggestion.starts_with(&input) {
+                                suggestions.push((suggestion, title));
+                            }
+                        }
+                    }
+
+                    if let Ok(quickmarks) = marks::list_quickmarks() {
+                        for (name, uri) in quickmarks {
+                            let suggestion = if new_tab {
+                                format!(":open -t {name}")
+                            } else {
+                                format!(":open {name}")
+                            };
+
+                            if suggestion.starts_with(&input) {
+                                suggestions.push((uri, name));
+                            }
+                        }
+                    }
+
+                    // target_prefix оставлен для следующего шага: им можно будет
+                    // фильтровать цели отдельно, если понадобится.
+                    let _ = target_prefix;
+                }
             }
+        }
 
+        for (suggestion, key) in suggestions {
             items_for_changed
                 .borrow_mut()
-                .push((*command).to_string());
+                .push(suggestion.clone());
 
-            let wanted_actions = if *command == "open" {
-                vec![Action::Open, Action::OpenNewTab]
-            } else {
-                commands::action_for_command(command)
-                    .into_iter()
-                    .collect()
-            };
-
-            let key = bindings
-                .normal
-                .iter()
-                .filter_map(|(key, action)| {
-                    wanted_actions.contains(action).then_some(key.as_str())
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
- 
             let row = GtkBox::new(Orientation::Horizontal, 12);
 
-            let command_label = Label::new(Some(command));
+            let command_label = Label::new(Some(&suggestion));
             command_label.set_halign(gtk::Align::Start);
             command_label.set_hexpand(true);
 
-            let key_label = Label::new(Some(&key));
-            key_label.set_halign(gtk::Align::End);
+            let detail_label = Label::new(Some(&key));
+            detail_label.set_halign(gtk::Align::End);
+            detail_label.set_max_width_chars(40);
+            detail_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
             row.append(&command_label);
-            row.append(&key_label);
+            row.append(&detail_label);
             hints_for_changed.append(&row);
         }
 
-        let command_line = text
-            .strip_prefix(':')
-            .unwrap_or(text.as_str())
-            .trim_start();
-
-        let is_open_command = command_line == "o"
-            || command_line == "O"
-            || command_line == "open"
-            || command_line.starts_with("open ");
-
-        if is_open_command {
-            if let Ok(bookmarks) = marks::list_bookmarks() {
-                for (uri, _title) in bookmarks {
-                    let suggestion = format!("open {uri}");
-                    items_for_changed.borrow_mut().push(suggestion.clone());
-                    hints::append_hint(&hints_for_changed, &suggestion);
-                }
-            }
-
-            if let Ok(quickmarks) = marks::list_quickmarks() {
-                for (name, _uri) in quickmarks {
-                    let suggestion = format!("open -t {name}");
-                    items_for_changed.borrow_mut().push(suggestion.clone());
-                    hints::append_hint(&hints_for_changed, &suggestion);
-                }
-            }
+        if let Some(row) = hints_for_changed.row_at_index(0) {
+            hints_for_changed.select_row(Some(&row));
         }
-
 
         if let Some(row) = hints_for_changed.row_at_index(0) {
             hints_for_changed.select_row(Some(&row));

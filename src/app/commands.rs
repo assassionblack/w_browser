@@ -115,43 +115,11 @@ pub(super) fn connect_activate(
             .selected_row()
             .and_then(|row| hints::command_from_hint_row(&row));
 
-        let input = if let Some(selected) = selected_command {
-            let typed_command = typed_input
-                .strip_prefix(':')
-                .unwrap_or(&typed_input)
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-
-            let selected_command = selected
-                .split_whitespace()
-                .next()
-                .unwrap_or("");
-
-            if typed_command.is_empty() || !selected_command.starts_with(&typed_command) {
-                typed_input
-            } else if selected.split_whitespace().count() > 1 {
-                // Например, выбранная закладка или quickmark:
-                // строка уже содержит всю команду и её аргументы.
+        let input = match selected_command {
+            Some(selected) if !typed_input.is_empty() && selected.starts_with(&typed_input) => {
                 selected
-            } else {
-                // Обычная подсказка команды: сохраняем аргумент,
-                // который пользователь уже ввёл, например ":open -t".
-                let argument = typed_input
-                    .strip_prefix(':')
-                    .unwrap_or(&typed_input)
-                    .split_once(char::is_whitespace)
-                    .map(|(_, argument)| argument.trim())
-                    .filter(|argument| !argument.is_empty());
-
-                match argument {
-                    Some(argument) => format!("{selected} {argument}"),
-                    None => selected,
-                }
             }
-        } else {
-            typed_input
+            _ => typed_input,
         };
 
         let command_line = input.strip_prefix(':').unwrap_or(&input);
