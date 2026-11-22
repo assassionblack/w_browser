@@ -5,6 +5,7 @@ mod keybindings;
 use keybindings::InputMode;
 
 use gtk::gdk;
+use gtk::gio;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Notebook, Orientation};
 use webkit6::prelude::*;
@@ -144,6 +145,16 @@ fn open_input(webview: &WebView, input: &str) {
     }
 
     webview.load_uri(&input_to_uri(input));
+}
+
+fn scroll_webview(webview: &WebView, script: &str) {
+    webview.evaluate_javascript(
+        script,
+        None,
+        None,
+        None::<&gio::Cancellable>,
+        |_| {},
+    );
 }
 
 fn build_ui(app: &Application) {
@@ -561,6 +572,46 @@ fn build_ui(app: &Application) {
                     let end = "open -t ".len() as i32;
                     command_entry_for_keys.select_region(end, end);
                     command_entry_for_keys.set_position(end);
+                }
+                Action::ScrollDown => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, 40)");
+                    }
+                }
+                Action::ScrollUp => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, -40)");
+                    }
+                }
+                Action::ScrollLeft => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(-40, 0)");
+                    }
+                }
+                Action::ScrollRight => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(40, 0)");
+                    }
+                }
+                Action::PageDown => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, window.innerHeight)");
+                    }
+                }
+                Action::PageUp => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, -window.innerHeight)");
+                    }
+                }
+                Action::HalfPageDown => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, window.innerHeight / 2)");
+                    }
+                }
+                Action::HalfPageUp => {
+                    if let Some(webview) = active_webview(&notebook_for_keys) {
+                        scroll_webview(&webview, "window.scrollBy(0, -window.innerHeight / 2)");
+                    }
                 }
             }
 

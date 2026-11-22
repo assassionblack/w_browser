@@ -20,6 +20,14 @@ pub enum Action {
     Home,
     Open,
     OpenNewTab,
+    ScrollDown,
+    ScrollUp,
+    ScrollLeft,
+    ScrollRight,
+    PageDown,
+    PageUp,
+    HalfPageDown,
+    HalfPageUp,
 }
 
 #[derive(Debug, Default, Deserialize)]
