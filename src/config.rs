@@ -28,6 +28,8 @@ pub enum Action {
     PageUp,
     HalfPageDown,
     HalfPageUp,
+    ScrollToTop,
+    ScrollToBottom,
 }
 
 #[derive(Debug, Default, Deserialize)]
