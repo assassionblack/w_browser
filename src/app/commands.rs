@@ -8,7 +8,9 @@ use gtk::{Application, Box as GtkBox, Entry, ListBox, Notebook};
 use webkit6::prelude::*;
 use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession};
 
-use crate::browser::{active_webview, input_to_uri, make_webview, scroll_webview, switch_tab};
+use crate::browser::{
+    active_webview, input_to_uri, make_webview, scroll_webview, start_link_hints, switch_tab,
+};
 use crate::config::{load_config, Action, KeyBindings};
 use crate::marks;
 
@@ -27,6 +29,7 @@ pub(super) fn action_for_command(command: &str) -> Option<Action> {
         "forward" => Some(Action::Forward),
         "half-page-down" => Some(Action::HalfPageDown),
         "half-page-up" => Some(Action::HalfPageUp),
+        "hint_links" => Some(Action::HintLinks),
         "home" => Some(Action::Home),
         "open" => Some(Action::Open),
         "page-down" => Some(Action::PageDown),
@@ -47,6 +50,7 @@ pub(super) fn action_for_command(command: &str) -> Option<Action> {
 }
 pub(super) fn action_to_command(action: Action) -> Option<&'static str> {
     match action {
+        Action::HintLinks => Some("hint_links"),
         Action::NewTab => Some("tab"),
         Action::CloseTab => Some("close"),
         Action::NextTab => Some("tab-next"),
@@ -69,6 +73,7 @@ pub(super) fn action_to_command(action: Action) -> Option<&'static str> {
         Action::FocusAddress
         | Action::FocusWebview
         | Action::EnterInsertMode
+        | Action::HintLinksNewTab
         | Action::Open
         | Action::OpenNewTab => None,
     }
@@ -89,6 +94,8 @@ pub(super) fn connect_activate(
     command_panel: &GtkBox,
     command_open: &Rc<Cell<bool>>,
     bindings: &Rc<RefCell<KeyBindings>>,
+    link_hints_active: &Rc<Cell<bool>>,
+    hint_letter_count: &Rc<Cell<u8>>,
 ) {
     let notebook_for_address = notebook.clone();
     let app_for_commands = app.clone();
@@ -98,6 +105,8 @@ pub(super) fn connect_activate(
     let command_panel_for_activate = command_panel.clone();
     let bindings_for_activate = Rc::clone(bindings);
     let hints_for_activate = hints.clone();
+    let link_hints_active_for_activate = Rc::clone(link_hints_active);
+    let hint_letter_count_for_activate = Rc::clone(hint_letter_count);
 
     entry.connect_activate(move |entry| {
         // Перенесённое тело обработчика.
@@ -146,6 +155,12 @@ pub(super) fn connect_activate(
                 "scroll-right" => scroll_webview(&webview, "window.scrollBy(40, 0)"),
                 "page-down" => scroll_webview(&webview, "window.scrollBy(0, window.innerHeight)"),
                 "page-up" => scroll_webview(&webview, "window.scrollBy(0, -window.innerHeight)"),
+                "hint_links" => {
+                    let new_tab = argument == "-t";
+                    link_hints_active_for_activate.set(true);
+                    hint_letter_count_for_activate.set(0);
+                    start_link_hints(&webview, new_tab);
+                }
                 "half-page-down" => {
                     scroll_webview(&webview, "window.scrollBy(0, window.innerHeight / 2)")
                 }

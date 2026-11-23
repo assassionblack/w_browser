@@ -52,6 +52,33 @@ pub(crate) fn make_webview(
     let webview = WebView::builder()
         .network_session(session)
         .build();
+
+    setup_webview(notebook, session, &webview);
+    webview.load_uri(uri);
+
+    webview
+}
+
+fn make_related_webview(
+    notebook: &Notebook,
+    session: &NetworkSession,
+    parent: &WebView,
+) -> WebView {
+    // Важно: popup-WebView создаётся связанным с исходным,
+    // а не как независимый WebView с network_session.
+    let webview = WebView::builder()
+        .related_view(parent)
+        .build();
+
+    setup_webview(notebook, session, &webview);
+    webview
+}
+
+fn setup_webview(
+    notebook: &Notebook,
+    session: &NetworkSession,
+    webview: &WebView,
+) {
     webview.set_hexpand(true);
     webview.set_vexpand(true);
 
@@ -63,8 +90,8 @@ pub(crate) fn make_webview(
     tab_header.append(&tab_label);
     tab_header.append(&close_button);
 
-    notebook.append_page(&webview, Some(&tab_header));
-    notebook.set_tab_reorderable(&webview, true);
+    notebook.append_page(webview, Some(&tab_header));
+    notebook.set_tab_reorderable(webview, true);
 
     let tab_label_for_title = tab_label.clone();
     webview.connect_notify_local(Some("title"), move |view, _| {
@@ -89,9 +116,23 @@ pub(crate) fn make_webview(
             }
         }
     });
-    webview.load_uri(uri);
 
-    webview
+    let notebook_for_create = notebook.clone();
+    let session_for_create = session.clone();
+
+    webview.connect_create(move |parent, _| {
+        let child = make_related_webview(
+            &notebook_for_create,
+            &session_for_create,
+            parent,
+        );
+
+        notebook_for_create.set_current_page(
+            notebook_for_create.n_pages().checked_sub(1),
+        );
+
+        Some(child.into())
+    });
 }
 
 pub(crate) fn scroll_webview(webview: &WebView, script: &str) {
@@ -102,6 +143,122 @@ pub(crate) fn scroll_webview(webview: &WebView, script: &str) {
         None::<&gio::Cancellable>,
         |_| {},
     );
+}
+
+pub(crate) fn start_link_hints(webview: &WebView, new_tab: bool) {
+    let new_tab_js = if new_tab { "true" } else { "false" };
+
+    let script = format!(
+        r##"
+        (() => {{
+            const KEY = "__wBrowserLinkHints";
+            const previous = window[KEY];
+            if (previous && previous.cleanup) previous.cleanup();
+
+            const newTab = {new_tab_js};
+            const alphabet = "abcdefghijklmnopqrstuvwxyz";
+            const links = [...document.querySelectorAll("a[href]")].filter((link) => {{
+                const rect = link.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 &&
+                    rect.bottom > 0 && rect.right > 0 &&
+                    rect.top < window.innerHeight && rect.left < window.innerWidth;
+            }}).slice(0, 676);
+
+            const labels = links.map((link, index) => {{
+                const label = alphabet[Math.floor(index / 26)] + alphabet[index % 26];
+                const element = document.createElement("div");
+                element.textContent = newTab ? label.toUpperCase() : label;
+                Object.assign(element.style, {{
+                    position: "fixed",
+                    zIndex: "2147483647",
+                    padding: "2px 4px",
+                    border: "1px solid #222",
+                    borderRadius: "3px",
+                    background: newTab ? "#ffd54f" : "#fff176",
+                    color: "#111",
+                    font: "bold 13px monospace",
+                    lineHeight: "16px",
+                    pointerEvents: "none"
+                }});
+                document.documentElement.appendChild(element);
+                return {{ link, label, element }};
+            }});
+
+            let prefix = "";
+
+            function update() {{
+                for (const item of labels) {{
+                    item.element.style.display =
+                        item.label.startsWith(prefix) ? "block" : "none";
+                }}
+            }}
+
+            function reposition() {{
+                for (const item of labels) {{
+                    const rect = item.link.getBoundingClientRect();
+                    item.element.style.left = Math.max(0, rect.left) + "px";
+                    item.element.style.top = Math.max(0, rect.top) + "px";
+                }}
+            }}
+
+            function cleanup() {{
+                document.removeEventListener("keydown", onKeyDown, true);
+                window.removeEventListener("scroll", reposition, true);
+                window.removeEventListener("resize", reposition);
+                for (const item of labels) item.element.remove();
+                delete window[KEY];
+            }}
+
+            function onKeyDown(event) {{
+                if (event.key === "Escape") {{
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cleanup();
+                    return;
+                }}
+
+                if (event.key === "Backspace") {{
+                    event.preventDefault();
+                    event.stopPropagation();
+                    prefix = prefix.slice(0, -1);
+                    update();
+                    return;
+                }}
+
+                if (!/^[a-z]$/i.test(event.key)) return;
+
+                event.preventDefault();
+                event.stopPropagation();
+                prefix += event.key.toLowerCase();
+
+                if (prefix.length === 1) {{
+                    update();
+                    return;
+                }}
+
+                const selected = labels.find((item) => item.label === prefix);
+                cleanup();
+
+                if (selected) {{
+                    const url = selected.link.href;
+                    if (newTab) window.open(url, "_blank");
+                    else window.location.href = url;
+                }} else {{
+                    prefix = "";
+                }}
+            }}
+
+            window[KEY] = {{ cleanup }};
+            document.addEventListener("keydown", onKeyDown, true);
+            window.addEventListener("scroll", reposition, true);
+            window.addEventListener("resize", reposition);
+            reposition();
+            update();
+        }})();
+        "##
+    );
+
+    scroll_webview(webview, &script);
 }
 
 pub(crate) fn switch_tab(notebook: &Notebook, previous: bool) {

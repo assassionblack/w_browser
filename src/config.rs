@@ -30,6 +30,8 @@ pub enum Action {
     HalfPageUp,
     ScrollToTop,
     ScrollToBottom,
+    HintLinks,
+    HintLinksNewTab,
 }
 
 #[derive(Debug, Default, Deserialize)]

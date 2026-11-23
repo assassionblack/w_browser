@@ -20,6 +20,8 @@ pub(super) fn connect_keys(
     mode: &Rc<Cell<InputMode>>,
     pending_g: &Rc<Cell<bool>>,
     bindings: &Rc<RefCell<KeyBindings>>,
+    link_hints_active: &Rc<Cell<bool>>,
+    hint_letter_count: &Rc<Cell<u8>>,
 ) {
     // Перенеси сюда создание EventControllerKey и весь connect_key_pressed.
     // В конце оставь window.add_controller(keys).
@@ -33,6 +35,8 @@ pub(super) fn connect_keys(
     let command_open_for_keys = Rc::clone(command_open);
     let mode_for_keys = Rc::clone(mode);
     let pending_g_for_keys = Rc::clone(pending_g);
+    let link_hints_active_for_keys = Rc::clone(link_hints_active);
+    let hint_letter_count_for_keys = Rc::clone(hint_letter_count);
 
     keys.connect_key_pressed(move |_, key, _, state| {
         // Перенесённое тело обработчика.
@@ -51,6 +55,40 @@ pub(super) fn connect_keys(
             }
 
             return gtk::glib::Propagation::Proceed;
+        }
+
+        if link_hints_active_for_keys.get() {
+            if key == gdk::Key::Escape {
+                link_hints_active_for_keys.set(false);
+                hint_letter_count_for_keys.set(0);
+                return gtk::glib::Propagation::Proceed;
+            }
+
+            if key == gdk::Key::BackSpace {
+                hint_letter_count_for_keys.set(
+                    hint_letter_count_for_keys.get().saturating_sub(1),
+                );
+                return gtk::glib::Propagation::Proceed;
+            }
+
+            if key
+                .to_unicode()
+                .is_some_and(|character| character.is_ascii_alphabetic())
+            {
+                let count = hint_letter_count_for_keys.get() + 1;
+
+                if count >= 2 {
+                    link_hints_active_for_keys.set(false);
+                    hint_letter_count_for_keys.set(0);
+                } else {
+                    hint_letter_count_for_keys.set(count);
+                }
+
+                return gtk::glib::Propagation::Proceed;
+            }
+
+            // Остальные клавиши в режиме меток не передаём странице.
+            return gtk::glib::Propagation::Stop;
         }
 
         if mode_for_keys.get() == InputMode::Insert && key == gdk::Key::Escape {
@@ -132,6 +170,16 @@ pub(super) fn connect_keys(
                         webview.grab_focus();
                     }
 
+                    return gtk::glib::Propagation::Stop;
+                }
+                Action::HintLinks => {
+                    pending_g_for_keys.set(false);
+                    submit_command(&command_entry_for_keys, "hint_links");
+                    return gtk::glib::Propagation::Stop;
+                }
+                Action::HintLinksNewTab => {
+                    pending_g_for_keys.set(false);
+                    submit_command(&command_entry_for_keys, "hint_links -t");
                     return gtk::glib::Propagation::Stop;
                 }
                 Action::EnterInsertMode => {

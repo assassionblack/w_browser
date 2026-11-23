@@ -25,6 +25,8 @@ pub(crate) fn build_ui(app: &Application) {
     let homepage = Rc::new(RefCell::new(config.browser.homepage.clone()));
     let mode = Rc::new(Cell::new(InputMode::Normal));
     let command_open = Rc::new(Cell::new(false));
+    let link_hints_active = Rc::new(Cell::new(false));
+    let hint_letter_count = Rc::new(Cell::new(0_u8));
     let bindings = Rc::new(RefCell::new(config.keys));
     let pending_g = Rc::new(Cell::new(false));
 
@@ -316,6 +318,8 @@ pub(crate) fn build_ui(app: &Application) {
         &command_panel,
         &command_open,
         &bindings,
+        &link_hints_active,
+        &hint_letter_count,
     );
     keys::connect_keys(
         &window,
@@ -326,6 +330,8 @@ pub(crate) fn build_ui(app: &Application) {
         &mode,
         &pending_g,
         &bindings,
+        &link_hints_active,
+        &hint_letter_count,
     );
     let entry_for_focus = command_entry.clone();
     let command_open_for_focus = Rc::clone(&command_open);
