@@ -327,6 +327,26 @@ pub(crate) fn build_ui(app: &Application) {
         &pending_g,
         &bindings,
     );
+    let entry_for_focus = command_entry.clone();
+    let command_open_for_focus = Rc::clone(&command_open);
+
+    window.connect_notify_local(Some("is-active"), move |window, _| {
+        if window.is_active()
+            && command_open_for_focus.get()
+            && !entry_for_focus.has_focus()
+        {
+            entry_for_focus.grab_focus();
+        }
+    });
+
+    let entry_for_focus = command_entry.clone();
+    let command_open_for_focus = Rc::clone(&command_open);
+
+    window.connect_notify_local(Some("focus-widget"), move |_, _| {
+        if command_open_for_focus.get() && !entry_for_focus.has_focus() {
+            entry_for_focus.grab_focus();
+        }
+    });
     window.present();
 
     if let Some(webview) = active_webview(&notebook) {
