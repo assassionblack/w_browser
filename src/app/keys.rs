@@ -141,8 +141,12 @@ pub(super) fn connect_keys(
                     mode_for_keys.set(InputMode::Normal);
                     command_open_for_keys.set(true);
                     command_panel_for_keys.set_visible(true);
-                    set_command_text(&command_entry_for_keys, ":");
+
                     command_entry_for_keys.grab_focus();
+                    set_command_text(&command_entry_for_keys, ":");
+                    command_entry_for_keys.set_position(-1);
+                    command_entry_for_keys.select_region(-1, -1);
+
                     return gtk::glib::Propagation::Stop;
                 }
                 Action::Open | Action::OpenNewTab => {

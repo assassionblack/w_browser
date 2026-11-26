@@ -5,7 +5,6 @@ mod keys;
 use crate::browser::{
     active_webview, make_webview
 };
-use crate::config::load_config;
 use crate::keybindings::InputMode;
 use crate::marks;
 
@@ -18,10 +17,13 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 pub(crate) fn build_ui(app: &Application) {
-    let config = load_config().unwrap_or_else(|error| {
-        eprintln!("{error}");
-        std::process::exit(1);
-    });
+    let (config, config_document) =
+        crate::config::ConfigDocument::load().unwrap_or_else(|error| {
+            eprintln!("{error}");
+            std::process::exit(1);
+        });
+
+    let config_document = Rc::new(RefCell::new(config_document));
     let homepage = Rc::new(RefCell::new(config.browser.homepage.clone()));
     let mode = Rc::new(Cell::new(InputMode::Normal));
     let command_open = Rc::new(Cell::new(false));
@@ -68,6 +70,7 @@ pub(crate) fn build_ui(app: &Application) {
     let items_for_changed = Rc::clone(&hint_items);
     let index_for_changed = Rc::clone(&hint_index);
     let suppress_for_changed = Rc::clone(&suppress_hint_refresh);
+    let config_document_for_hints = Rc::clone(&config_document);
     command_entry.connect_changed(move |entry| {
         // Tab меняет только текст Entry: список и порядок вариантов сохраняются.
         if suppress_for_changed.replace(false) {
@@ -147,7 +150,7 @@ pub(crate) fn build_ui(app: &Application) {
                     }
 
                     if let Ok(quickmarks) = marks::list_quickmarks() {
-                        for (name, uri) in quickmarks {
+                        for (name, _uri) in quickmarks {
                             let suggestion = if new_tab {
                                 format!(":open -t {name}")
                             } else {
@@ -155,7 +158,7 @@ pub(crate) fn build_ui(app: &Application) {
                             };
 
                             if suggestion.starts_with(&input) {
-                                suggestions.push((uri, name));
+                                suggestions.push((suggestion, name));
                             }
                         }
                     }
@@ -163,6 +166,28 @@ pub(crate) fn build_ui(app: &Application) {
                     // target_prefix оставлен для следующего шага: им можно будет
                     // фильтровать цели отдельно, если понадобится.
                     let _ = target_prefix;
+                }
+                else if let Some((command, remainder)) = input.split_once(char::is_whitespace) {
+                    if command.eq_ignore_ascii_case(":set") {
+                        let typed = remainder.trim_start();
+
+                        let paths = config_document_for_hints
+                            .borrow()
+                            .setting_paths();
+
+                        for path in paths {
+                            let suggestion = format!(":set {path}");
+
+                            if suggestion
+                                .get(..input.trim_end().len())
+                                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(input.trim_end()))
+                            {
+                                suggestions.push((suggestion, "параметр".to_string()));
+                            }
+                        }
+
+                        let _ = typed;
+                    }
                 }
             }
         }
@@ -191,10 +216,6 @@ pub(crate) fn build_ui(app: &Application) {
         if let Some(row) = hints_for_changed.row_at_index(0) {
             hints_for_changed.select_row(Some(&row));
         }
-
-        if let Some(row) = hints_for_changed.row_at_index(0) {
-            hints_for_changed.select_row(Some(&row));
-        }
     });
 
     let hint_keys = gtk::EventControllerKey::new();
@@ -205,8 +226,12 @@ pub(crate) fn build_ui(app: &Application) {
     let suppress_for_keys = Rc::clone(&suppress_hint_refresh);
     let scroll_for_keys = hints_scroll.clone();
 
-    hint_keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gdk::Key::Tab {
+    hint_keys.connect_key_pressed(move |_, key, _, state| {
+        let shift_tab = key == gdk::Key::ISO_Left_Tab
+            || (key == gdk::Key::Tab
+                && state.contains(gdk::ModifierType::SHIFT_MASK));
+
+        if key == gdk::Key::Tab && shift_tab == false {
             let mut count = 0usize;
             while hints_for_keys.row_at_index(count as i32).is_some() {
                 count += 1;
@@ -221,12 +246,20 @@ pub(crate) fn build_ui(app: &Application) {
                 .map(|row| row.index() as usize)
                 .unwrap_or(0);
 
-            let next = (current + 1) % count;
-
             let items = items_for_keys.borrow();
             if items.len() != count {
                 return gtk::glib::Propagation::Proceed;
             }
+
+            let current_is_in_entry = items
+                .get(current)
+                .is_some_and(|item| item == entry_for_keys.text().as_str());
+
+            let next = if current_is_in_entry {
+                (current + 1) % count
+            } else {
+                current
+            };
 
             let suggestion = items[next].clone();
             drop(items);
@@ -256,8 +289,10 @@ pub(crate) fn build_ui(app: &Application) {
 
             return gtk::glib::Propagation::Stop;
         }
-
-        if key != gdk::Key::Up && key != gdk::Key::Down {
+        if key != gdk::Key::Up
+            && key != gdk::Key::Down
+            && shift_tab == false
+        {
             return gtk::glib::Propagation::Proceed;
         }
 
@@ -275,17 +310,50 @@ pub(crate) fn build_ui(app: &Application) {
             .map(|row| row.index())
             .unwrap_or(0);
 
-        let next = if key == gdk::Key::Down {
+        let items = items_for_keys.borrow();
+
+        if items.len() != count as usize {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let current_is_in_entry = items
+            .get(current as usize)
+            .is_some_and(|item| item == entry_for_keys.text().as_str());
+
+        let next = if !current_is_in_entry {
+            // Подсказка выделена, но ещё не вставлена в Entry:
+            // первое нажатие выбирает именно её.
+            current
+        } else if key == gdk::Key::Down {
             (current + 1) % count
         } else {
             (current - 1 + count) % count
         };
 
-        if let Some(row) = hints_for_keys.row_at_index(next as i32) {
+        let suggestion = items[next as usize].clone();
+        drop(items);
+
+        if entry_for_keys.text().as_str() != suggestion {
+            suppress_for_keys.set(true);
+            commands::set_command_text(&entry_for_keys, &suggestion);
+        }
+
+        let items = items_for_keys.borrow();
+
+        if items.len() == count as usize {
+            let suggestion = items[next as usize].clone();
+            drop(items);
+
+            if entry_for_keys.text().as_str() != suggestion {
+                suppress_for_keys.set(true);
+                commands::set_command_text(&entry_for_keys, &suggestion);
+            }
+        }
+
+        if let Some(row) = hints_for_keys.row_at_index(next) {
             hints_for_keys.select_row(Some(&row));
             hints::scroll_hint_into_view(&row, &hints_for_keys, &scroll_for_keys);
         }
-
         gtk::glib::Propagation::Stop
     });
 
@@ -309,6 +377,7 @@ pub(crate) fn build_ui(app: &Application) {
         .build();
 
     commands::connect_activate(
+        &config_document,
         &command_entry,
         &hints,
         &notebook,
@@ -342,6 +411,8 @@ pub(crate) fn build_ui(app: &Application) {
             && !entry_for_focus.has_focus()
         {
             entry_for_focus.grab_focus();
+            entry_for_focus.set_position(-1);
+            entry_for_focus.select_region(-1, -1);
         }
     });
 
@@ -351,6 +422,8 @@ pub(crate) fn build_ui(app: &Application) {
     window.connect_notify_local(Some("focus-widget"), move |_, _| {
         if command_open_for_focus.get() && !entry_for_focus.has_focus() {
             entry_for_focus.grab_focus();
+            entry_for_focus.set_position(-1);
+            entry_for_focus.select_region(-1, -1);
         }
     });
     window.present();

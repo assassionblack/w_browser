@@ -11,7 +11,7 @@ use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession};
 use crate::browser::{
     active_webview, input_to_uri, make_webview, scroll_webview, start_link_hints, switch_tab,
 };
-use crate::config::{load_config, Action, KeyBindings};
+use crate::config::{load_config, Action, ConfigDocument, KeyBindings};
 use crate::marks;
 
 pub(super) fn set_command_text(entry: &Entry, text: &str) {
@@ -79,12 +79,89 @@ pub(super) fn action_to_command(action: Action) -> Option<&'static str> {
     }
 }
 
+fn action_from_set_value(value: &str) -> Option<Action> {
+    let value = value.trim().strip_prefix(':').unwrap_or(value.trim());
+
+    if value.eq_ignore_ascii_case("hint_links -t") {
+        return Some(Action::HintLinksNewTab);
+    }
+
+    match value.to_ascii_lowercase().as_str() {
+        "focus_address" => Some(Action::FocusAddress),
+        "focus_webview" => Some(Action::FocusWebview),
+        "enter_insert_mode" => Some(Action::EnterInsertMode),
+        _ => action_for_command(value),
+    }
+}
+
+fn action_to_config_value(action: Action) -> &'static str {
+    match action {
+        Action::FocusAddress => "focus_address",
+        Action::FocusWebview => "focus_webview",
+        Action::EnterInsertMode => "enter_insert_mode",
+        Action::NewTab => "new_tab",
+        Action::CloseTab => "close_tab",
+        Action::NextTab => "next_tab",
+        Action::PreviousTab => "previous_tab",
+        Action::Back => "back",
+        Action::Forward => "forward",
+        Action::Reload => "reload",
+        Action::ReloadConfig => "reload_config",
+        Action::Home => "home",
+        Action::Open => "open",
+        Action::OpenNewTab => "open_new_tab",
+        Action::ScrollDown => "scroll_down",
+        Action::ScrollUp => "scroll_up",
+        Action::ScrollLeft => "scroll_left",
+        Action::ScrollRight => "scroll_right",
+        Action::PageDown => "page_down",
+        Action::PageUp => "page_up",
+        Action::HalfPageDown => "half_page_down",
+        Action::HalfPageUp => "half_page_up",
+        Action::ScrollToTop => "scroll_to_top",
+        Action::ScrollToBottom => "scroll_to_bottom",
+        Action::HintLinks => "hint_links",
+        Action::HintLinksNewTab => "hint_links_new_tab",
+    }
+}
+
+fn parse_set_arguments(argument: &str) -> Result<(Vec<String>, String), String> {
+    let parts = argument.split_whitespace().collect::<Vec<_>>();
+
+    match parts.as_slice() {
+        // :set keys.insert Escape focus_webview
+        [section, key, value] if section.contains('.') => {
+            Ok((vec![(*section).to_string(), (*key).to_string()], (*value).to_string()))
+        }
+
+        // :set browser.homepage https://example.com
+        [path, values @ ..] if path.contains('.') && !values.is_empty() => {
+            Ok((path.split('.').map(str::to_string).collect(), values.join(" ")))
+        }
+
+        // :set f :hint_links
+        // :set f :hint_links -t
+        [key, values @ ..] if !values.is_empty() => {
+            Ok((
+                vec!["keys".to_string(), "normal".to_string(), (*key).to_string()],
+                values.join(" "),
+            ))
+        }
+
+        _ => Err(
+            "Использование: :set <key> <value> или :set keys.<mode> <key> <value>"
+                .to_string(),
+        ),
+    }
+}
+
 pub(super) fn submit_command(entry: &Entry, command: &str) {
     set_command_text(entry, &format!(":{command}<Return>"));
     entry.emit_by_name::<()>("activate", &[]);
 }
 
 pub(super) fn connect_activate(
+    config_document: &Rc<RefCell<ConfigDocument>>,
     entry: &Entry,
     hints: &ListBox,
     notebook: &Notebook,
@@ -107,6 +184,7 @@ pub(super) fn connect_activate(
     let hints_for_activate = hints.clone();
     let link_hints_active_for_activate = Rc::clone(link_hints_active);
     let hint_letter_count_for_activate = Rc::clone(hint_letter_count);
+    let config_document_for_commands = Rc::clone(config_document);
 
     entry.connect_activate(move |entry| {
         // Перенесённое тело обработчика.
@@ -254,6 +332,71 @@ pub(super) fn connect_activate(
                         "Аргументы: :open адрес или запрос; :open -t адрес; \
                         :quickmark название; :proxy адрес|off"
                     );
+                }
+                "set" => match parse_set_arguments(argument) {
+                    Ok((path, value)) => {
+                        let path_refs = path.iter().map(String::as_str).collect::<Vec<_>>();
+
+                        let action = if path_refs.first() == Some(&"keys") {
+                            match action_from_set_value(&value) {
+                                Some(action) => Some(action),
+                                None => {
+                                    eprintln!("Неизвестное действие: {value}");
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+
+                        if path_refs.first() != Some(&"keys") || action.is_some() {
+                            let result = {
+                                let mut document = config_document_for_commands.borrow_mut();
+                                document
+                                    .set_string(
+                                        &path_refs,
+                                        if path_refs.first() == Some(&"keys") {
+                                            action
+                                                .map(action_to_config_value)
+                                                .expect("действие для keys уже проверено")
+                                        } else {
+                                            &value
+                                        },
+                                    )
+                                    .and_then(|()| document.config())
+                            };
+
+                            match result {
+                                Ok(updated) => {
+                                    *bindings_for_activate.borrow_mut() = updated.keys;
+                                    *homepage_for_commands.borrow_mut() = updated.browser.homepage;
+
+                                    match updated.browser.proxy.as_deref() {
+                                        Some(proxy) => {
+                                            let settings = NetworkProxySettings::new(Some(proxy), &[]);
+                                            session_for_address
+                                                .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+                                        }
+                                        None => {
+                                            session_for_address
+                                                .set_proxy_settings(NetworkProxyMode::NoProxy, None);
+                                        }
+                                    }
+
+                                    eprintln!("Настройка обновлена в памяти");
+                                }
+                                Err(error) => eprintln!("Не удалось изменить настройку: {error}"),
+                            }
+                        }
+                    }
+                    Err(error) => eprintln!("{error}"),
+                },
+
+                "config_rewrite" => {
+                    match config_document_for_commands.borrow().save() {
+                        Ok(()) => eprintln!("Конфигурация сохранена"),
+                        Err(error) => eprintln!("Не удалось сохранить конфигурацию: {error}"),
+                    }
                 }
                 "reload-config" => match load_config() {
                     Ok(updated) => {
