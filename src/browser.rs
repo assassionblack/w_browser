@@ -145,6 +145,37 @@ pub(crate) fn scroll_webview(webview: &WebView, script: &str) {
     );
 }
 
+pub(crate) fn read_scroll_position(
+    webview: &WebView,
+    callback: impl FnOnce(Option<String>) + 'static,
+) {
+    let script = r#"
+        (() => {
+            const el = document.scrollingElement;
+            if (!el) return "top";
+
+            const maxScroll = el.scrollHeight - window.innerHeight;
+            if (maxScroll <= 1 || el.scrollTop <= 1) return "top";
+            if (el.scrollTop + window.innerHeight >= el.scrollHeight - 1) {
+                return "bottom";
+            }
+
+            return Math.round((el.scrollTop / maxScroll) * 100) + "%";
+        })()
+    "#;
+
+    webview.evaluate_javascript(
+        script,
+        None,
+        None,
+        None::<&gio::Cancellable>,
+        move |result| {
+            let position = result.ok().map(|value| value.to_string());
+            callback(position);
+        },
+    );
+}
+
 pub(crate) fn start_link_hints(webview: &WebView, new_tab: bool) {
     let new_tab_js = if new_tab { "true" } else { "false" };
 
@@ -167,7 +198,16 @@ pub(crate) fn start_link_hints(webview: &WebView, new_tab: bool) {
             const labels = links.map((link, index) => {{
                 const label = alphabet[Math.floor(index / 26)] + alphabet[index % 26];
                 const element = document.createElement("div");
-                element.textContent = newTab ? label.toUpperCase() : label;
+                const displayLabel = newTab ? label.toUpperCase() : label;
+
+                const firstLetter = document.createElement("span");
+                firstLetter.textContent = displayLabel[0];
+
+                const secondLetter = document.createElement("span");
+                secondLetter.textContent = displayLabel[1];
+
+                element.append(firstLetter, secondLetter);
+
                 Object.assign(element.style, {{
                     position: "fixed",
                     zIndex: "2147483647",
@@ -181,15 +221,18 @@ pub(crate) fn start_link_hints(webview: &WebView, new_tab: bool) {
                     pointerEvents: "none"
                 }});
                 document.documentElement.appendChild(element);
-                return {{ link, label, element }};
+                return {{ link, label, element, firstLetter }};
             }});
 
             let prefix = "";
 
             function update() {{
                 for (const item of labels) {{
-                    item.element.style.display =
-                        item.label.startsWith(prefix) ? "block" : "none";
+                    const matches = item.label.startsWith(prefix);
+
+                    item.element.style.display = matches ? "block" : "none";
+                    item.firstLetter.style.opacity =
+                        prefix.length === 1 && matches ? "0.45" : "1";
                 }}
             }}
 

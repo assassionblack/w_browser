@@ -12,9 +12,29 @@ use gtk::gdk;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow, Box as GtkBox, Entry, Label, Notebook, Orientation};
 use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession};
+use webkit6::prelude::*;
 use std::rc::Rc;
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
+
+fn install_statusbar_css() {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+
+    let css = gtk::CssProvider::new();
+    css.load_from_data(
+        ".insert-mode, .insert-mode label {
+            color: #ffffff;
+            background-color: #008800; }"
+    );
+
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
 
 pub(crate) fn build_ui(app: &Application) {
     let (config, config_document) =
@@ -50,6 +70,30 @@ pub(crate) fn build_ui(app: &Application) {
         .placeholder_text("Введите команду")
         .hexpand(true)
         .build();
+
+    let statusbar = GtkBox::new(Orientation::Horizontal, 12);
+    statusbar.set_hexpand(true);
+
+    let status_mode = Label::new(None);
+
+    let status_uri = Label::new(None);
+    status_uri.set_halign(gtk::Align::End);
+    status_uri.set_hexpand(true);
+    status_uri.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+
+    let status_position = Label::new(Some("[top]"));
+    let status_tabs = Label::new(None);
+    let status_time = Label::new(None);
+
+    statusbar.append(&status_mode);
+    let status_spacer = GtkBox::new(Orientation::Horizontal, 0);
+    status_spacer.set_hexpand(true);
+    statusbar.append(&status_spacer);
+    statusbar.append(&status_uri);
+    statusbar.append(&status_position);
+    statusbar.append(&status_tabs);
+    statusbar.append(&status_time);
+    install_statusbar_css();
 
     let hints = gtk::ListBox::new();
     hints.set_selection_mode(gtk::SelectionMode::Single);
@@ -367,6 +411,7 @@ pub(crate) fn build_ui(app: &Application) {
     let layout = GtkBox::new(Orientation::Vertical, 6);
     layout.append(&notebook);
     layout.append(&command_panel);
+    layout.append(&statusbar);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -375,6 +420,70 @@ pub(crate) fn build_ui(app: &Application) {
         .default_height(750)
         .child(&layout)
         .build();
+
+    let mode_for_status = Rc::clone(&mode);
+    let notebook_for_status = notebook.clone();
+
+    let statusbar_for_update = statusbar.clone();
+    let status_mode_for_update = status_mode.clone();
+    let status_uri_for_update = status_uri.clone();
+    let status_position_for_update = status_position.clone();
+    let status_tabs_for_update = status_tabs.clone();
+    let status_time_for_update = status_time.clone();
+
+    gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
+        // Режим и цвет строки.
+        if mode_for_status.get() == InputMode::Insert {
+            status_mode_for_update.set_text("--INSERT MODE--");
+            statusbar_for_update.add_css_class("insert-mode");
+        } else {
+            status_mode_for_update.set_text("");
+            statusbar_for_update.remove_css_class("insert-mode");
+        }
+
+        // Номер активной вкладки и общее число вкладок.
+        let page_count = notebook_for_status.n_pages();
+        let current_page = notebook_for_status.current_page();
+
+        if let Some(current_page) = current_page {
+            status_tabs_for_update.set_text(&format!(
+                "[{}/{}]",
+                current_page + 1,
+                page_count
+            ));
+        } else {
+            status_tabs_for_update.set_text("[0/0]");
+        }
+
+        // URL и положение прокрутки активной страницы.
+        if let Some(webview) = active_webview(&notebook_for_status) {
+            status_uri_for_update.set_text(
+                webview.uri().as_deref().unwrap_or("")
+            );
+
+            let position_label = status_position_for_update.clone();
+
+            crate::browser::read_scroll_position(&webview, move |position| {
+                if let Some(position) = position {
+                    position_label.set_text(&format!("[{position}]"));
+                }
+            });
+        } else {
+            status_uri_for_update.set_text("");
+            status_position_for_update.set_text("[top]");
+        }
+
+        // Время без скобок.
+        let time = gtk::glib::DateTime::now_local()
+            .ok()
+            .and_then(|datetime| datetime.format("%H:%M:%S").ok())
+            .map(|formatted| formatted.to_string())
+            .unwrap_or_default();
+
+        status_time_for_update.set_text(&time);
+
+        gtk::glib::ControlFlow::Continue
+    });
 
     commands::connect_activate(
         &config_document,
