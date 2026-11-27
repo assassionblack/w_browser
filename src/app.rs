@@ -78,21 +78,30 @@ pub(crate) fn build_ui(app: &Application) {
 
     let status_uri = Label::new(None);
     status_uri.set_halign(gtk::Align::End);
-    status_uri.set_hexpand(true);
+    status_uri.set_hexpand(false);
     status_uri.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
     let status_position = Label::new(Some("[top]"));
     let status_tabs = Label::new(None);
     let status_time = Label::new(None);
 
+    let command_panel = GtkBox::new(Orientation::Horizontal, 0);
+    command_panel.set_hexpand(true);
+    command_panel.append(&command_entry);
+    command_panel.set_visible(false);
+
+    statusbar.append(&command_panel);
     statusbar.append(&status_mode);
+
     let status_spacer = GtkBox::new(Orientation::Horizontal, 0);
     status_spacer.set_hexpand(true);
     statusbar.append(&status_spacer);
+
     statusbar.append(&status_uri);
     statusbar.append(&status_position);
     statusbar.append(&status_tabs);
     statusbar.append(&status_time);
+
     install_statusbar_css();
 
     let hints = gtk::ListBox::new();
@@ -108,6 +117,15 @@ pub(crate) fn build_ui(app: &Application) {
         .propagate_natural_height(true)
         .build();
 
+    let hints_panel = GtkBox::new(Orientation::Vertical, 4);
+    hints_panel.append(&hints_scroll);
+    hints_panel.set_visible(false);
+
+    let hints_panel_for_enter = hints_panel.clone();
+    command_entry.connect_activate(move |_| {
+        hints_panel_for_enter.set_visible(false);
+    });
+
     let hints_for_changed = hints.clone();
     let bindings_for_hints = Rc::clone(&bindings);
 
@@ -115,6 +133,7 @@ pub(crate) fn build_ui(app: &Application) {
     let index_for_changed = Rc::clone(&hint_index);
     let suppress_for_changed = Rc::clone(&suppress_hint_refresh);
     let config_document_for_hints = Rc::clone(&config_document);
+    let hints_panel_for_changed = hints_panel.clone();
     command_entry.connect_changed(move |entry| {
         // Tab меняет только текст Entry: список и порядок вариантов сохраняются.
         if suppress_for_changed.replace(false) {
@@ -256,6 +275,10 @@ pub(crate) fn build_ui(app: &Application) {
             row.append(&detail_label);
             hints_for_changed.append(&row);
         }
+
+        hints_panel_for_changed.set_visible(
+            hints_for_changed.row_at_index(0).is_some()
+        );
 
         if let Some(row) = hints_for_changed.row_at_index(0) {
             hints_for_changed.select_row(Some(&row));
@@ -403,14 +426,9 @@ pub(crate) fn build_ui(app: &Application) {
 
     command_entry.add_controller(hint_keys);
 
-    let command_panel = GtkBox::new(Orientation::Vertical, 4);
-    command_panel.append(&command_entry);
-    command_panel.append(&hints_scroll);
-    command_panel.set_visible(false);
-
     let layout = GtkBox::new(Orientation::Vertical, 6);
     layout.append(&notebook);
-    layout.append(&command_panel);
+    layout.append(&hints_panel);
     layout.append(&statusbar);
 
     let window = ApplicationWindow::builder()
@@ -504,6 +522,7 @@ pub(crate) fn build_ui(app: &Application) {
         &notebook,
         &command_entry,
         &command_panel,
+        &hints_panel, // новый аргумент
         &command_open,
         &mode,
         &pending_g,

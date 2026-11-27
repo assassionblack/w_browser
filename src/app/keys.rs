@@ -16,6 +16,7 @@ pub(super) fn connect_keys(
     notebook: &Notebook,
     entry: &Entry,
     command_panel: &GtkBox,
+    hints_panel: &GtkBox, // добавить
     command_open: &Rc<Cell<bool>>,
     mode: &Rc<Cell<InputMode>>,
     pending_g: &Rc<Cell<bool>>,
@@ -32,6 +33,7 @@ pub(super) fn connect_keys(
     let bindings_for_keys = Rc::clone(bindings);
     let command_entry_for_keys = entry.clone();
     let command_panel_for_keys = command_panel.clone();
+    let hints_panel_for_keys = hints_panel.clone();
     let command_open_for_keys = Rc::clone(command_open);
     let mode_for_keys = Rc::clone(mode);
     let pending_g_for_keys = Rc::clone(pending_g);
@@ -39,6 +41,9 @@ pub(super) fn connect_keys(
     let hint_letter_count_for_keys = Rc::clone(hint_letter_count);
 
     keys.connect_key_pressed(move |_, key, _, state| {
+        if key == gdk::Key::Escape {
+            hints_panel_for_keys.set_visible(false);
+        }
         // Перенесённое тело обработчика.
         if command_open_for_keys.get() {
             pending_g_for_keys.set(false);
