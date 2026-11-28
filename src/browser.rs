@@ -2,7 +2,7 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk::{Box as GtkBox, Button, Label, Notebook, Orientation};
 use webkit6::prelude::*;
-use webkit6::{NetworkSession, WebView};
+use webkit6::{LoadEvent, NetworkSession, WebView};
 
 pub(crate) fn active_webview(notebook: &Notebook) -> Option<WebView> {
     let page = notebook.nth_page(notebook.current_page())?;
@@ -99,6 +99,25 @@ fn setup_webview(
             tab_label_for_title.set_text(title.as_str());
         }
     });
+    
+    webview.connect_load_changed(|view, event| {
+        if event != LoadEvent::Finished {
+            return;
+        }
+
+        let Some(uri) = view.uri() else {
+            return;
+        };
+
+        let title = view.title();
+
+        if let Err(error) = crate::history::record(
+            uri.as_str(),
+            title.as_deref(),
+        ) {
+            eprintln!("Не удалось записать посещение в историю: {error}");
+        }
+    });
 
     let notebook_weak = notebook.downgrade();
     let webview_weak = webview.downgrade();
@@ -133,6 +152,13 @@ fn setup_webview(
 
         Some(child.into())
     });
+    if let Some(manager) = session.website_data_manager() {
+    eprintln!("ephemeral: {}", manager.is_ephemeral());
+    eprintln!("base data directory: {:?}", manager.base_data_directory());
+    eprintln!("base cache directory: {:?}", manager.base_cache_directory());
+} else {
+    eprintln!("У сессии нет WebsiteDataManager");
+}
 }
 
 pub(crate) fn scroll_webview(webview: &WebView, script: &str) {

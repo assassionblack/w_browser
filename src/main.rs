@@ -4,6 +4,7 @@ mod browser;
 mod config;
 mod keybindings;
 mod marks;
+mod history;
 
 use gtk::Application;
 use gtk::prelude::*;

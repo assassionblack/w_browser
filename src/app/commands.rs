@@ -368,6 +368,36 @@ pub(super) fn connect_activate(
                         webview.load_uri(&uri);
                     }
                 }
+                "history" => {
+                    if argument.is_empty() || argument == "-t" {
+                        match crate::history::render_html() {
+                            Ok(html) => {
+                                let history_view = if argument == "-t" {
+                                    make_webview(
+                                        &notebook_for_address,
+                                        &session_for_address,
+                                        "about:blank",
+                                    )
+                                } else {
+                                    webview.clone()
+                                };
+
+                                history_view.load_html(&html, None);
+
+                                if argument == "-t" {
+                                    notebook_for_address.set_current_page(
+                                        notebook_for_address.n_pages().checked_sub(1),
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                eprintln!("Не удалось прочитать историю: {error}");
+                            }
+                        }
+                    } else {
+                        eprintln!("Использование: :history [-t]");
+                    }
+                }
                 "help" => {
                     eprintln!("Команды: :{}", hints::COMMANDS.join(", :"));
                     eprintln!(

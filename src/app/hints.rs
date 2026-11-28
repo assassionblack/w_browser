@@ -10,6 +10,7 @@ pub(super) const COMMANDS: &[&str] = &[
     ":half-page-down",
     ":half-page-up",
     ":help",
+    ":history",
     ":hint_links",
     ":home",
     ":open",
