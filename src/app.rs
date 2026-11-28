@@ -143,7 +143,21 @@ pub(crate) fn build_ui(app: &Application) {
         session.set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
     }
 
-    make_webview(&notebook, &session, &homepage.borrow());
+    let saved_session = crate::session::load()
+        .filter(|saved| !saved.tabs.is_empty());
+
+    if let Some(saved) = saved_session {
+        let last_index = saved.tabs.len() - 1;
+
+        for uri in &saved.tabs {
+            make_webview(&notebook, &session, uri);
+        }
+
+        let active_index = saved.active_tab.min(last_index) as u32;
+        notebook.set_current_page(Some(active_index));
+    } else {
+        make_webview(&notebook, &session, &homepage.borrow());
+    }
 
     let command_entry = Entry::builder()
         .placeholder_text("Введите команду")
@@ -281,28 +295,40 @@ pub(crate) fn build_ui(app: &Application) {
                     };
 
                     if let Ok(bookmarks) = marks::list_bookmarks() {
-                        for (uri, title) in bookmarks {
-                            let suggestion = if new_tab {
-                                format!(":open -t {uri}")
-                            } else {
-                                format!(":open {uri}")
-                            };
+                        let query = target_prefix.to_lowercase();
 
-                            if suggestion.starts_with(&input) {
+                        for (uri, title) in bookmarks {
+                            let matches = query.is_empty()
+                                || uri.to_lowercase().contains(&query)
+                                || title.to_lowercase().contains(&query);
+
+                            if matches {
+                                let suggestion = if new_tab {
+                                    format!(":open -t {uri}")
+                                } else {
+                                    format!(":open {uri}")
+                                };
+
                                 suggestions.push((suggestion, title));
                             }
                         }
                     }
 
                     if let Ok(quickmarks) = marks::list_quickmarks() {
-                        for (name, _uri) in quickmarks {
-                            let suggestion = if new_tab {
-                                format!(":open -t {name}")
-                            } else {
-                                format!(":open {name}")
-                            };
+                        let query = target_prefix.to_lowercase();
 
-                            if suggestion.starts_with(&input) {
+                        for (name, uri) in quickmarks {
+                            let matches = query.is_empty()
+                                || name.to_lowercase().contains(&query)
+                                || uri.to_lowercase().contains(&query);
+
+                            if matches {
+                                let suggestion = if new_tab {
+                                    format!(":open -t {name}")
+                                } else {
+                                    format!(":open {name}")
+                                };
+
                                 suggestions.push((suggestion, name));
                             }
                         }
@@ -361,14 +387,6 @@ pub(crate) fn build_ui(app: &Application) {
         hints_panel_for_changed.set_visible(
             hints_for_changed.row_at_index(0).is_some()
         );
-
-        items_for_changed.borrow_mut().clear();
-        index_for_changed.set(0);
-        hints_for_changed.unselect_all();
-
-        while let Some(child) = hints_for_changed.first_child() {
-            hints_for_changed.remove(&child);
-        }
     });
 
     let hint_keys = gtk::EventControllerKey::new();
@@ -458,29 +476,33 @@ pub(crate) fn build_ui(app: &Application) {
             return gtk::glib::Propagation::Proceed;
         }
 
-        let current = hints_for_keys
-            .selected_row()
-            .map(|row| row.index())
-            .unwrap_or(0);
-
         let items = items_for_keys.borrow();
 
         if items.len() != count as usize {
             return gtk::glib::Propagation::Proceed;
         }
 
-        let current_is_in_entry = items
-            .get(current as usize)
-            .is_some_and(|item| item == entry_for_keys.text().as_str());
+        let selected_row = hints_for_keys.selected_row();
 
-        let next = if !current_is_in_entry {
-            // Подсказка выделена, но ещё не вставлена в Entry:
-            // первое нажатие выбирает именно её.
-            current
-        } else if key == gdk::Key::Down {
-            (current + 1) % count
+        let next = if let Some(row) = selected_row {
+            let current = row.index();
+
+            let current_is_in_entry = items
+                .get(current as usize)
+                .is_some_and(|item| item == entry_for_keys.text().as_str());
+
+            if !current_is_in_entry {
+                // Выделенная подсказка ещё не вставлена в Entry.
+                current
+            } else if key == gdk::Key::Down {
+                (current + 1) % count
+            } else {
+                (current - 1 + count) % count
+            }
+        } else if shift_tab || key == gdk::Key::Up {
+            count - 1
         } else {
-            (current - 1 + count) % count
+            0
         };
 
         let suggestion = items[next as usize].clone();
@@ -644,6 +666,14 @@ pub(crate) fn build_ui(app: &Application) {
             entry_for_focus.select_region(-1, -1);
         }
     });
+
+    let notebook_for_close = notebook.clone();
+
+    window.connect_close_request(move |_| {
+        commands::save_session(&notebook_for_close);
+        gtk::glib::Propagation::Proceed
+    });
+
     window.present();
 
     if let Some(webview) = active_webview(&notebook) {

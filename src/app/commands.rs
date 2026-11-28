@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{Application, Box as GtkBox, Entry, ListBox, Notebook};
 use webkit6::prelude::*;
-use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession};
+use webkit6::{NetworkProxyMode, NetworkProxySettings, NetworkSession, WebView};
 
 use crate::browser::{
     active_webview, input_to_uri, make_webview, scroll_webview, start_link_hints, switch_tab,
@@ -163,6 +163,40 @@ pub(super) fn submit_command(entry: &Entry, command: &str) {
     entry.emit_by_name::<()>("activate", &[]);
 }
 
+pub(super) fn save_session(notebook: &Notebook) {
+    let mut tabs = Vec::new();
+
+    for index in 0..notebook.n_pages() {
+        let Some(page) = notebook.nth_page(Some(index)) else {
+            continue;
+        };
+
+        let Ok(webview) = page.downcast::<WebView>() else {
+            eprintln!("Не удалось получить WebView вкладки {index}; вкладка не сохранена");
+            continue;
+        };
+
+        if let Some(uri) = webview.uri() {
+            tabs.push(uri.to_string());
+        }
+    }
+
+    if tabs.is_empty() {
+        return;
+    }
+
+    let active_tab = notebook
+        .current_page()
+        .unwrap_or(0)
+        .min(tabs.len().saturating_sub(1) as u32) as usize;
+
+    let state = crate::session::Session { tabs, active_tab };
+
+    if let Err(error) = crate::session::save(&state) {
+        eprintln!("Не удалось сохранить сессию: {error}");
+    }
+}
+
 pub(super) fn connect_activate(
     config_document: &Rc<RefCell<ConfigDocument>>,
     entry: &Entry,
@@ -259,7 +293,10 @@ pub(super) fn connect_activate(
                 "forward" => webview.go_forward(),
                 "reload" => webview.reload(),
                 "stop" => webview.stop_loading(),
-                "quit" => app_for_commands.quit(),
+                "quit" => {
+                    save_session(&notebook_for_address);
+                    app_for_commands.quit();
+                }
                 "tab" => {
                     make_webview(
                         &notebook_for_address,

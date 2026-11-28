@@ -1,4 +1,5 @@
 mod app;
+mod session;
 mod browser;
 mod config;
 mod keybindings;
