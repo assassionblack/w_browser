@@ -36,6 +36,85 @@ fn install_statusbar_css() {
     );
 }
 
+fn install_style_css() {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+
+    let css = gtk::CssProvider::new();
+    css.load_from_data(
+        "
+        .browser-dark notebook,
+        .browser-dark notebook > header,
+        .browser-dark notebook > header > tabs > tab {
+            background-color: #202124;
+        }
+
+        .browser-dark notebook > header > tabs > tab label {
+            color: #e8eaed;
+        }
+
+        .browser-dark notebook > header > tabs > tab:checked {
+            background-color: #303134;
+        }
+
+        .browser-dark notebook > header > tabs > tab:checked label {
+            color: #ffffff;
+        }
+
+        .browser-dark {
+            background-color: #202124;
+            color: #e8eaed;
+        }
+
+        .browser-dark .statusbar,
+        .browser-dark .hints-panel {
+            background-color: #202124;
+            color: #e8eaed;
+        }
+
+        .browser-dark entry {
+            background-color: #303134;
+            color: #e8eaed;
+            caret-color: #e8eaed;
+        }
+
+        .browser-dark list,
+        .browser-dark row {
+            background-color: #202124;
+            color: #e8eaed;
+        }
+
+        .browser-dark row:selected {
+            background-color: #3c4043;
+            color: #ffffff;
+        }
+
+        .browser-dark label {
+            color: #e8eaed;
+        }
+
+        .browser-dark .statusbar.insert-mode,
+        .browser-dark .statusbar.insert-mode label {
+            color: #ffffff;
+            background-color: #008800;
+        }
+
+        .browser-dark .statusbar.insert-mode,
+        .browser-dark .statusbar.insert-mode label {
+            color: #ffffff;
+            background-color: #008800;
+        }
+        "
+    );
+
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
 pub(crate) fn build_ui(app: &Application) {
     let (config, config_document) =
         crate::config::ConfigDocument::load().unwrap_or_else(|error| {
@@ -72,6 +151,7 @@ pub(crate) fn build_ui(app: &Application) {
         .build();
 
     let statusbar = GtkBox::new(Orientation::Horizontal, 12);
+    statusbar.add_css_class("statusbar");
     statusbar.set_hexpand(true);
 
     let status_mode = Label::new(None);
@@ -118,6 +198,7 @@ pub(crate) fn build_ui(app: &Application) {
         .build();
 
     let hints_panel = GtkBox::new(Orientation::Vertical, 4);
+    hints_panel.add_css_class("hints-panel");
     hints_panel.append(&hints_scroll);
     hints_panel.set_visible(false);
 
@@ -151,6 +232,7 @@ pub(crate) fn build_ui(app: &Application) {
 
         items_for_changed.borrow_mut().clear();
         index_for_changed.set(0);
+        hints_for_changed.unselect_all();
 
         while let Some(child) = hints_for_changed.first_child() {
             hints_for_changed.remove(&child);
@@ -280,8 +362,12 @@ pub(crate) fn build_ui(app: &Application) {
             hints_for_changed.row_at_index(0).is_some()
         );
 
-        if let Some(row) = hints_for_changed.row_at_index(0) {
-            hints_for_changed.select_row(Some(&row));
+        items_for_changed.borrow_mut().clear();
+        index_for_changed.set(0);
+        hints_for_changed.unselect_all();
+
+        while let Some(child) = hints_for_changed.first_child() {
+            hints_for_changed.remove(&child);
         }
     });
 
@@ -431,6 +517,9 @@ pub(crate) fn build_ui(app: &Application) {
     layout.append(&hints_panel);
     layout.append(&statusbar);
 
+    install_style_css();
+    layout.add_css_class("browser-dark");
+
     let window = ApplicationWindow::builder()
         .application(app)
         .title("w_browser")
@@ -512,6 +601,7 @@ pub(crate) fn build_ui(app: &Application) {
         &homepage,
         &session,
         &command_panel,
+        &layout,
         &command_open,
         &bindings,
         &link_hints_active,

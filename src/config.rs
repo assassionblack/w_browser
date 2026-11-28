@@ -138,6 +138,7 @@ pub enum Action {
     ScrollToBottom,
     HintLinks,
     HintLinksNewTab,
+    Quit,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -28,6 +28,7 @@ pub(super) const COMMANDS: &[&str] = &[
     ":scroll-up",
     ":set",
     ":stop",
+    ":style",
     ":tab",
     ":tab-next",
     ":tab-prev",

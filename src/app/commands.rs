@@ -45,6 +45,7 @@ pub(super) fn action_for_command(command: &str) -> Option<Action> {
         "tab" => Some(Action::NewTab),
         "tab-next" => Some(Action::NextTab),
         "tab-prev" => Some(Action::PreviousTab),
+        "quit" => Some(Action::Quit),
         _ => None,
     }
 }
@@ -70,6 +71,7 @@ pub(super) fn action_to_command(action: Action) -> Option<&'static str> {
         Action::HalfPageUp => Some("half-page-up"),
         Action::ScrollToTop => Some("scroll-top"),
         Action::ScrollToBottom => Some("scroll-bottom"),
+        Action::Quit => Some("quit"),
         Action::FocusAddress
         | Action::FocusWebview
         | Action::EnterInsertMode
@@ -122,6 +124,7 @@ fn action_to_config_value(action: Action) -> &'static str {
         Action::ScrollToBottom => "scroll_to_bottom",
         Action::HintLinks => "hint_links",
         Action::HintLinksNewTab => "hint_links_new_tab",
+        Action::Quit => "quit",
     }
 }
 
@@ -169,6 +172,7 @@ pub(super) fn connect_activate(
     homepage: &Rc<RefCell<String>>,
     session: &NetworkSession,
     command_panel: &GtkBox,
+    layout: &GtkBox,
     command_open: &Rc<Cell<bool>>,
     bindings: &Rc<RefCell<KeyBindings>>,
     link_hints_active: &Rc<Cell<bool>>,
@@ -185,6 +189,7 @@ pub(super) fn connect_activate(
     let link_hints_active_for_activate = Rc::clone(link_hints_active);
     let hint_letter_count_for_activate = Rc::clone(hint_letter_count);
     let config_document_for_commands = Rc::clone(config_document);
+    let layout_for_activate = layout.clone();
 
     entry.connect_activate(move |entry| {
         // Перенесённое тело обработчика.
@@ -295,35 +300,35 @@ pub(super) fn connect_activate(
                 "quickmark" => {
                     eprintln!("Использование: :quickmark название");
                 }
-                "open" if !argument.is_empty() => {
-                    let mut parts = argument.splitn(2, char::is_whitespace);
-                    let first = parts.next().unwrap_or("");
-                    let rest = parts.next().unwrap_or("").trim();
-
-                    let (new_tab, target) = if first == "-t" {
-                        (true, rest)
+                "open" => {
+                    let (new_tab, target) = if argument == "-t" {
+                        (true, "")
+                    } else if let Some(target) = argument.strip_prefix("-t ") {
+                        (true, target.trim())
                     } else {
                         (false, argument)
                     };
 
-                    if !target.is_empty() {
-                        let uri = match marks::get_quickmark(target) {
+                    let uri = if target.is_empty() {
+                        homepage_for_commands.borrow().clone()
+                    } else {
+                        match marks::get_quickmark(target) {
                             Ok(Some(uri)) => uri,
                             Ok(None) => input_to_uri(target),
                             Err(error) => {
                                 eprintln!("Не удалось прочитать quickmarks: {error}");
                                 input_to_uri(target)
                             }
-                        };
+                        }
+                    };
 
-                        if new_tab {
+                    if new_tab {
                             make_webview(&notebook_for_address, &session_for_address, &uri);
                             notebook_for_address.set_current_page(
                                 notebook_for_address.n_pages().checked_sub(1),
                             );
-                        } else {
-                            webview.load_uri(&uri);
-                        }
+                    } else {
+                        webview.load_uri(&uri);
                     }
                 }
                 "help" => {
@@ -333,6 +338,11 @@ pub(super) fn connect_activate(
                         :quickmark название; :proxy адрес|off"
                     );
                 }
+                "style" => match argument {
+                    "darkmode" => layout_for_activate.add_css_class("browser-dark"),
+                    "lightmode" => layout_for_activate.remove_css_class("browser-dark"),
+                    _ => eprintln!("Использование: :style darkmode|lightmode"),
+                },
                 "set" => match parse_set_arguments(argument) {
                     Ok((path, value)) => {
                         let path_refs = path.iter().map(String::as_str).collect::<Vec<_>>();
